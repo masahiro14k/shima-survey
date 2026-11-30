@@ -1,6 +1,6 @@
 # Shima Survey Tools（しま測量座標）
 
-Japanese-language QGIS plugin for surveying workflows. Version 0.4.1 (experimental).
+Japanese-language QGIS plugin for surveying workflows. Version 0.4.5 (experimental).
 
 ## Features / 機能
 - Japanese plane rectangular coordinates: X north, Y east; optional height.
@@ -12,7 +12,7 @@ Japanese-language QGIS plugin for surveying workflows. Version 0.4.1 (experiment
 日本の測量座標、CSV・SIMA入出力、画地、背景地図、測量計算を支援します。標高成果の換算は行いません。地図XMLは試験機能です。
 
 ## Installation / インストール
-Install the plugin ZIP using QGIS Plugin Manager (Install from ZIP). QGIS 3.28 is the declared minimum inherited from the original package; compatibility has not been independently verified. QGIS 4 compatibility is not confirmed.
+Install the plugin ZIP using QGIS Plugin Manager (Install from ZIP). QGIS 3.28 is the declared minimum inherited from the original package; compatibility has not been independently verified. QGIS 4.x installation is enabled; Qt5/Qt6 field type compatibility is included. Actual operation on QGIS 3.x and 4.x has not been independently verified.
 
 The plugin automatically changes project coordinate display order and registers background map connections on activation. Check project settings and coordinate systems before use. Verify all results against authoritative survey data. Map providers' attribution and usage conditions apply.
 
@@ -28,3 +28,17 @@ Copyright (C) 2026 Masahiro Uchino. Licensed under GNU GPL version 2 or (at your
 - https://masahiro-shizuoka.jp/
 - https://github.com/masahiro14k/shima-survey/issues
 - masahiro14k@gmail.com
+
+
+## v0.4.3 — GeoPackage import
+Choose persistent GeoPackage or temporary layer before importing CSV points, SIMA points or SIMA parcels. Save to a new .gpkg file; existing files are not overwritten. Save the QGIS project separately. Keep the GeoPackage file. Runtime testing is pending.
+
+CSV・SIMA測点・SIMA画地の読み込み先を選択できます。GeoPackageは新規ファイルのみ保存可能です。元のCSV・SIMAには依存しません。QGISプロジェクトは別途保存し、GeoPackageは保持してください。座標系・標高成果は従来どおり手動指定です。
+
+## v0.4.4 — CSV direct reference
+CSV can be referenced using the native QGIS delimited text provider, or copied to a temporary layer or GeoPackage. The last import mode is remembered. SIMA import is disabled in reference mode. Keep the source CSV in place; save the project separately. UTF-8 and CP932 are supported by the import detection; provider compatibility requires runtime testing.
+
+CSV直接参照・一時レイヤ・GeoPackageから選択できます。直接参照では元CSVを保持してください。SIMA読み込みは直接参照時に無効です。実機検証は未実施です。
+
+## v0.4.5 — Qt6 compatibility
+Use the scoped WriterError.NoError enum for GeoPackage export. Runtime testing pending.

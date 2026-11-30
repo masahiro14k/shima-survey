@@ -6,9 +6,19 @@ from qgis.PyQt.QtCore import QMetaType, QUrl
 from qgis.PyQt.QtGui import QDesktopServices
 from qgis.core import Qgis,QgsProject,QgsVectorLayer,QgsFeature,QgsField,QgsGeometry,QgsPoint,QgsLineString,QgsPolygon,QgsPointXY,QgsWkbTypes,QgsSettings
 
+# Qt5 uses QVariant field types; Qt6 uses QMetaType.Type.
+from qgis.PyQt.QtCore import QT_VERSION_STR
+if int(QT_VERSION_STR.split('.')[0]) >= 6:
+    FIELD_STRING = QMetaType.Type.QString
+    FIELD_DOUBLE = QMetaType.Type.Double
+else:
+    from qgis.PyQt.QtCore import QVariant
+    FIELD_STRING = QVariant.String
+    FIELD_DOUBLE = QVariant.Double
+
 class Extra:
-    def polygons(self, parcels, title, heights=False):
-        v=QgsVectorLayer(('PolygonZ?crs=' if heights else 'Polygon?crs=')+self.survey().authid(),title,'memory'); p=v.dataProvider(); p.addAttributes([QgsField('name',QMetaType.Type.QString)]); v.updateFields(); fs=[]
+    def polygons(self, parcels, title, heights=False, imported=False):
+        v=QgsVectorLayer(('PolygonZ?crs=' if heights else 'Polygon?crs=')+self.survey().authid(),title,'memory'); p=v.dataProvider(); p.addAttributes([QgsField('name',FIELD_STRING)]); v.updateFields(); fs=[]
         for name,rings in parcels:
             if heights:
                 poly=QgsPolygon(); poly.setExteriorRing(QgsLineString([QgsPoint(y,x,h if h is not None else float('nan')) for x,y,h in rings[0]])); g=QgsGeometry(poly)
@@ -17,7 +27,7 @@ class Extra:
             f=QgsFeature(v.fields()); f.setGeometry(g); f.setAttributes([name]); fs.append(f)
         if not fs: raise ValueError('画地なし')
         if not p.addFeatures(fs)[0]: raise ValueError('画地作成失敗')
-        v.updateExtents(); QgsProject.instance().addMapLayer(v)
+        v.updateExtents(); self.add_import_layer(v) if imported else QgsProject.instance().addMapLayer(v)
     def sima_parcels(self):
         path,_=QFileDialog.getOpenFileName(self.dock,'SIMA画地','','SIMA (*.sim *.sima);;All (*)')
         if not path:return
@@ -40,7 +50,7 @@ class Extra:
                 if ring[0]!=ring[-1]:ring.append(ring[0])
                 parcels.append((name,[ring]));ring=None
         if ring is not None:raise ValueError('D99欠落')
-        self.polygons(parcels,'SIMA画地',True)
+        self.polygons(parcels,'SIMA画地',True,True)
     def export_parcels(self):
         v=self.iface.activeLayer()
         if not isinstance(v,QgsVectorLayer) or v.geometryType()!=Qgis.GeometryType.Polygon:raise ValueError('ポリゴンレイヤーを選択')

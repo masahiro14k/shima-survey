@@ -1,16 +1,18 @@
 [general]
 name=Shima Survey Tools（しま測量座標）
 qgisMinimumVersion=3.28
-version=0.4.1
+qgisMaximumVersion=4.99
+version=0.4.5
 author=Masahiro Uchino
 email=masahiro14k@gmail.com
 description=Surveying coordinate and SIMA tools for Japanese surveying workflows.
-about=Supports Japanese plane rectangular coordinates (X north, Y east), CSV and SIMA point exchange, SIMA parcels, experimental MOJ map XML import, survey calculations and background maps. Height datum conversion is not performed. MOJ XML import requires defusedxml in the QGIS Python environment. Japanese user interface. Verify results before professional use.
+about=Supports Japanese plane rectangular coordinates (X north, Y east), CSV and SIMA point exchange, SIMA parcels, CSV direct reference and optional persistent GeoPackage import, experimental MOJ map XML import, survey calculations and background maps. Height datum conversion is not performed. MOJ XML import requires defusedxml in the QGIS Python environment. Japanese user interface. Verify results before professional use.
 category=Vector
+icon=icon.png
 homepage=https://masahiro-shizuoka.jp/
 repository=https://github.com/masahiro14k/shima-survey
 tracker=https://github.com/masahiro14k/shima-survey/issues
 tags=japan,survey,sima,cadastre,coordinates
 experimental=True
 deprecated=False
-changelog=0.4.1: Harden XML parsing and log browser refresh errors.
+changelog=0.4.5: Fix Qt6 compatibility of GeoPackage writer error enum.

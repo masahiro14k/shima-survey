@@ -1,21 +1,34 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Masahiro Uchino
 import csv, math
+from pathlib import Path
+from qgis.PyQt.QtGui import QIcon
 from qgis.PyQt.QtWidgets import (QDockWidget,QWidget,QVBoxLayout,QLabel,QLineEdit,QPushButton,QFileDialog,QMessageBox,QComboBox,QScrollArea)
-from qgis.PyQt.QtCore import Qt, QSettings, QMetaType
+from qgis.PyQt.QtCore import Qt, QSettings, QMetaType, QUrl, QUrlQuery
 try:
     from qgis.PyQt.QtGui import QAction
 except ImportError:
     from qgis.PyQt.QtWidgets import QAction
-from qgis.core import (Qgis,QgsSettings,QgsProject,QgsPoint,QgsPointXY,QgsCoordinateTransform,QgsCoordinateReferenceSystem,QgsVectorLayer,QgsFeature,QgsGeometry,QgsField,QgsWkbTypes)
+from qgis.core import (Qgis,QgsSettings,QgsProject,QgsPoint,QgsPointXY,QgsCoordinateTransform,QgsCoordinateReferenceSystem,QgsVectorLayer,QgsFeature,QgsGeometry,QgsField,QgsWkbTypes,QgsVectorFileWriter)
 from qgis.gui import QgsMapToolEmitPoint
+
+# Qt5 uses QVariant field types; Qt6 uses QMetaType.Type.
+from qgis.PyQt.QtCore import QT_VERSION_STR
+if int(QT_VERSION_STR.split('.')[0]) >= 6:
+    FIELD_STRING = QMetaType.Type.QString
+    FIELD_DOUBLE = QMetaType.Type.Double
+else:
+    from qgis.PyQt.QtCore import QVariant
+    FIELD_STRING = QVariant.String
+    FIELD_DOUBLE = QVariant.Double
 
 from .extra import Extra
 
 class Plugin(Extra):
     def __init__(self, iface): self.iface=iface; self.canvas=iface.mapCanvas(); self.tool=None
     def initGui(self):
-        self.action=QAction('しま測量座標',self.iface.mainWindow()); self.action.triggered.connect(self.show); self.iface.addPluginToMenu('しま測量座標',self.action)
+        self.action=QAction(QIcon(str(Path(__file__).with_name('icon.png'))),'しま測量座標',self.iface.mainWindow()); self.action.triggered.connect(self.show); self.iface.addPluginToMenu('しま測量座標',self.action)
+        self.iface.addToolBarIcon(self.action)
         self.dock=QDockWidget('しま測量座標',self.iface.mainWindow()); self.dock.setObjectName('ShimaSurveyDock'); w=QWidget(); l=QVBoxLayout(w); scroll=QScrollArea(); scroll.setWidgetResizable(True); scroll.setWidget(w); self.dock.setWidget(scroll)
         self.crs=QComboBox(); l.addWidget(QLabel('測量座標系（入力・出力）')); l.addWidget(self.crs)
         for datum,base in [('JGD2011',6668),('JGD2000',2442),('旧日本測地系',30160)]:
@@ -27,15 +40,57 @@ class Plugin(Extra):
         self.pos=QLabel('X（北） / Y（東）'); l.addWidget(self.pos)
         self.x=QLineEdit(); self.y=QLineEdit(); self.name=QLineEdit('P1'); self.h=QLineEdit(); self.height_datum=QComboBox(); self.height_datum.addItems(['不明','標高成果2011','標高成果2024']); l.addWidget(QLabel('標高成果（入力時の指定・換算なし）')); l.addWidget(self.height_datum)
         for label,field in [('測量 X（北）',self.x),('測量 Y（東）',self.y),('標高 H（m・省略可）',self.h),('点名',self.name)]: l.addWidget(QLabel(label)); l.addWidget(field)
+        self.import_storage=QComboBox(); self.import_storage.addItems(['GeoPackage（永続保存）','一時レイヤ（保存なし）','CSV直接参照（QGIS標準方式）']); l.addWidget(QLabel('CSV・SIMA読み込み方式')); l.addWidget(self.import_storage)
+        self.import_storage.setCurrentIndex(max(0,min(2,int(QSettings().value('shima_survey/import_storage',0)))))
+        self.storage_note=QLabel(); self.storage_note.setWordWrap(True); l.addWidget(self.storage_note)
+        self.sima_import_buttons=[]
         for label,fn in [('座標へ移動',self.move),('点を作成',self.create),('地図から座標取得',self.pick),('CSV読み込み',lambda:self.load(False)),('SIMA読み込み',lambda:self.load(True)),('選択点レイヤーをCSV出力',lambda:self.save(False)),('選択点レイヤーをSIMA出力',lambda:self.save(True))]:
             b=QPushButton(label); b.clicked.connect(lambda checked=False,f=fn:self.guard(f)); l.addWidget(b)
+            if label in ('SIMA読み込み','SIMA画地読み込み'): self.sima_import_buttons.append(b)
         for label,fn in [("SIMA画地読み込み",self.sima_parcels),("SIMA画地出力",self.export_parcels),("法務局XML（試験）",self.xml_load),("距離・面積・方向角",self.measure_survey),("全国都市計画情報（国土数値情報）",lambda:self.website("https://nlftp.mlit.go.jp/ksj/")),("しま公図",lambda:self.website("https://masahiro-shizuoka.jp/tools/shima-kouzu/")),("しまマップ",lambda:self.website("https://masahiro-shizuoka.jp/tools/chizu/chizu.html"))]:
             b=QPushButton(label); b.clicked.connect(lambda checked=False,f=fn:self.guard(f)); l.addWidget(b)
+            if label in ('SIMA読み込み','SIMA画地読み込み'): self.sima_import_buttons.append(b)
+        self.import_storage.currentIndexChanged.connect(self.update_import_storage)
+        self.update_import_storage(self.import_storage.currentIndex())
         l.addStretch(); self.iface.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea,self.dock); self.canvas.xyCoordinates.connect(self.cursor); self.dock.hide()
         self.iface.projectRead.connect(self.apply_coordinate_order)
         self.iface.newProjectCreated.connect(self.apply_coordinate_order)
         self.apply_coordinate_order()
         self.guard(self.register_maps)
+    def update_import_storage(self,index):
+        QSettings().setValue('shima_survey/import_storage',index)
+        for button in self.sima_import_buttons: button.setEnabled(index!=2)
+        self.storage_note.setText(['元ファイルから独立したGeoPackageを保存します。','一時レイヤです。終了前に保存してください。','元のCSVを直接参照します。移動・削除しないでください。標高成果の換算は行いません。'][index])
+    def load_csv_reference(self,path,data,encoding):
+        records=[r for r in csv.reader(data.splitlines()) if r and any(v.strip() for v in r)]
+        if not records: raise ValueError('CSVにデータがありません')
+        first=records[0]
+        header=first[0].strip().lower() in ('name','点名','測点名')
+        fields=first if header else ['field_'+str(i+1) for i in range(len(first))]
+        if len(fields)<3: raise ValueError('点名、X（北）、Y（東）の3列が必要です')
+        if header:
+            normalized=[v.strip().lower() for v in fields]
+            def column(names):
+                return next((i for i,v in enumerate(normalized) if v in names),None)
+            xi=column(('x','survey_x','x（北）','x(北)')); yi=column(('y','survey_y','y（東）','y(東)')); hi=column(('h','標高','z'))
+            if xi is None or yi is None: raise ValueError('CSVヘッダーにX・Y列が必要です')
+        else: xi,yi,hi=1,2,3 if len(fields)>3 else None
+        rows=records[1:] if header else records
+        if not rows: raise ValueError('点データがありません')
+        for row in rows:
+            if len(row)<=max(xi,yi) or not all(math.isfinite(float(row[i])) for i in (xi,yi)): raise ValueError('不正な座標値')
+            if hi is not None: self.parse_h(row[hi] if len(row)>hi else None)
+        uri=QUrl.fromLocalFile(str(Path(path).resolve())); query=QUrlQuery()
+        params={'type':'csv','delimiter':',','encoding':encoding,'useHeader':'yes' if header else 'no','xField':fields[yi],'yField':fields[xi],'crs':self.survey().authid(),'detectTypes':'yes','watchFile':'yes','geomType':'point'}
+        if hi is not None: params['zField']=fields[hi]
+        for key,value in params.items(): query.addQueryItem(key,value)
+        uri.setQuery(query)
+        layer=QgsVectorLayer(bytes(uri.toEncoded()).decode('ascii'),Path(path).stem,'delimitedtext')
+        if not layer.isValid() or layer.featureCount()!=len(rows): raise ValueError('CSV直接参照レイヤの読み込み・件数確認に失敗しました。')
+        layer.setCustomProperty('shima_survey/name_field',fields[0])
+        layer.setCustomProperty('shima_survey/height_datum',self.height_datum.currentText())
+        QgsProject.instance().addMapLayer(layer)
+        self.iface.messageBar().pushInfo('しま測量座標','CSV直接参照: 元ファイルを保持し、プロジェクトを保存してください。')
     def apply_coordinate_order(self):
         try:
             project=QgsProject.instance()
@@ -54,6 +109,7 @@ class Plugin(Extra):
         self.canvas.xyCoordinates.disconnect(self.cursor)
         if self.tool and self.canvas.mapTool()==self.tool: self.canvas.unsetMapTool(self.tool)
         self.iface.removeDockWidget(self.dock); self.dock.deleteLater(); self.iface.removePluginMenu('しま測量座標',self.action)
+        self.iface.removeToolBarIcon(self.action)
     def guard(self,f):
         try: f()
         except Exception as e: QMessageBox.warning(self.dock,'しま測量座標',str(e))
@@ -130,35 +186,64 @@ class Plugin(Extra):
         h=float(value)
         if not math.isfinite(h): raise ValueError('不正な標高')
         return h
-    def layer(self,rows,title):
-        c=self.survey(); v=QgsVectorLayer('PointZ?crs='+c.authid(),title,'memory'); pr=v.dataProvider(); pr.addAttributes([QgsField('name',QMetaType.Type.QString),QgsField('survey_X',QMetaType.Type.Double),QgsField('survey_Y',QMetaType.Type.Double),QgsField('H',QMetaType.Type.Double),QgsField('height_datum',QMetaType.Type.QString)]); v.updateFields(); fs=[]
+    def layer(self,rows,title,imported=False):
+        c=self.survey(); v=QgsVectorLayer('PointZ?crs='+c.authid(),title,'memory'); pr=v.dataProvider(); pr.addAttributes([QgsField('name',FIELD_STRING),QgsField('survey_X',FIELD_DOUBLE),QgsField('survey_Y',FIELD_DOUBLE),QgsField('H',FIELD_DOUBLE),QgsField('height_datum',FIELD_STRING)]); v.updateFields(); fs=[]
         for name,x,y,h in rows:
             if not all(map(math.isfinite,(x,y))): raise ValueError('不正な座標値')
             f=QgsFeature(v.fields()); f.setGeometry(QgsGeometry(QgsPoint(y,x,h if h is not None else float('nan')))); f.setAttributes([name,x,y,h,self.height_datum.currentText()]); fs.append(f)
         if not fs: raise ValueError('点データがありません')
         if not pr.addFeatures(fs)[0]: raise ValueError('点作成失敗')
-        v.updateExtents(); QgsProject.instance().addMapLayer(v)
+        v.updateExtents(); self.add_import_layer(v) if imported else QgsProject.instance().addMapLayer(v)
     def create(self): self.layer([(self.name.text(),*self.coords(),self.parse_h(self.h.text()))],'測量点')
     def load(self,sima):
         path,_=QFileDialog.getOpenFileName(self.dock,'読み込み','','SIMA (*.sim *.sima);;CSV (*.csv);;All (*)')
         if not path:return
         raw=open(path,'rb').read()
-        try: data=raw.decode('utf-8-sig')
-        except UnicodeDecodeError: data=raw.decode('cp932')
+        try: data=raw.decode('utf-8-sig'); encoding='UTF-8'
+        except UnicodeDecodeError: data=raw.decode('cp932'); encoding='CP932'
+        if self.import_storage.currentIndex()==2:
+            if sima: raise ValueError('SIMAは一時レイヤまたはGeoPackageを選択してください。')
+            return self.load_csv_reference(path,data,encoding)
         rows=[]
         for r in csv.reader(data.splitlines()):
             if not r:continue
             if sima:
                 if r[0].strip()=='A01': rows.append((r[2],float(r[3]),float(r[4]),self.parse_h(r[5] if len(r)>5 else None)))
             elif r[0].strip().lower() not in ('name','点名'): rows.append((r[0],float(r[1]),float(r[2]),self.parse_h(r[3] if len(r)>3 else None)))
-        self.layer(rows,'SIMA測点' if sima else 'CSV測点')
+        self.layer(rows,'SIMA測点' if sima else 'CSV測点',True)
+    def add_import_layer(self, layer):
+        project=QgsProject.instance()
+        if self.import_storage.currentIndex()==2: raise ValueError('一時レイヤまたはGeoPackageを選択してください。')
+        if self.import_storage.currentIndex()==1:
+            project.addMapLayer(layer)
+            return
+        path,_=QFileDialog.getSaveFileName(self.dock,'GeoPackage保存',layer.name()+'.gpkg','GeoPackage (*.gpkg)')
+        if not path:
+            return
+        if not path.lower().endswith('.gpkg'):
+            path += '.gpkg'
+        # Never overwrite an existing package or its layers.
+        if Path(path).exists():
+            raise ValueError('既存のGeoPackageは上書きしません。別のファイル名を指定してください。')
+        options=QgsVectorFileWriter.SaveVectorOptions()
+        options.driverName='GPKG'
+        options.layerName='survey_parcels' if layer.geometryType()==Qgis.GeometryType.Polygon else 'survey_points'
+        options.fileEncoding='UTF-8'
+        result=QgsVectorFileWriter.writeAsVectorFormatV3(layer,path,project.transformContext(),options)
+        if result[0]!=QgsVectorFileWriter.WriterError.NoError:
+            raise RuntimeError('GeoPackage保存失敗: '+str(result[1]))
+        saved=QgsVectorLayer(path+'|layername='+options.layerName,layer.name(),'ogr')
+        if not saved.isValid() or saved.featureCount()!=layer.featureCount():
+            raise RuntimeError('保存したGeoPackageの読み込み・件数確認に失敗しました。')
+        project.addMapLayer(saved)
+        self.iface.messageBar().pushInfo('しま測量座標','GeoPackage保存完了。プロジェクトも保存してください。')
     def save(self,sima):
         v=self.iface.activeLayer()
         if not isinstance(v,QgsVectorLayer) or QgsWkbTypes.flatType(v.wkbType())!=getattr(Qgis, "WkbType", QgsWkbTypes).Point: raise ValueError('単一点レイヤーを選択してください')
         rows=[]
         for f in v.getFeatures():
             if f.geometry().isEmpty():continue
-            q=self.transform(QgsPointXY(f.geometry().asPoint()),v.crs(),self.survey()); name=str(f['name']) if 'name' in v.fields().names() else str(f.id()); 
+            q=self.transform(QgsPointXY(f.geometry().asPoint()),v.crs(),self.survey()); name_field=v.customProperty('shima_survey/name_field','name'); name=str(f[name_field]) if name_field in v.fields().names() else str(f.id()); 
             pt=f.geometry().constGet(); h=pt.z() if QgsWkbTypes.hasZ(v.wkbType()) else float('nan')
             rows.append((name,q.y(),q.x(),h if math.isfinite(h) else None))
         path,_=QFileDialog.getSaveFileName(self.dock,'出力','','SIMA (*.sim)' if sima else 'CSV (*.csv)')
