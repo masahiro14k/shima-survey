@@ -85,7 +85,9 @@ class Plugin(Extra):
             except Exception as e: errors.append(name+': '+str(e))
         settings.sync()
         try: self.iface.browserModel().refresh()
-        except Exception: pass
+        except Exception as exc:
+            from qgis.core import QgsMessageLog
+            QgsMessageLog.logMessage('背景地図ブラウザーの更新に失敗: '+str(exc), 'Shima Survey Tools', Qgis.MessageLevel.Warning)
         msg=f'背景地図設定: 新規 {added} 件 / 既存 {existing} 件。XYZ Tilesを更新してください。'
         if errors: self.iface.messageBar().pushWarning('しま測量座標',msg+' / '+ '; '.join(errors))
         else: self.iface.messageBar().pushInfo('しま測量座標',msg)

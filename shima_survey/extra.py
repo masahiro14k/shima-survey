@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Masahiro Uchino
-import csv, math, io, xml.etree.ElementTree as ET
+import csv, math, io
 from qgis.PyQt.QtWidgets import QFileDialog, QMessageBox, QInputDialog
 from qgis.PyQt.QtCore import QMetaType, QUrl
 from qgis.PyQt.QtGui import QDesktopServices
@@ -67,7 +67,11 @@ class Extra:
     def xml_load(self):
         path,_=QFileDialog.getOpenFileName(self.dock,'法務局XML','','XML (*.xml)')
         if not path:return
-        root=ET.parse(path).getroot()
+        try:
+            from defusedxml import ElementTree as ET
+        except ImportError as exc:
+            raise RuntimeError('法務局XMLの読み込みには defusedxml が必要です。QGISのPython環境にインストールしてください。') from exc
+        root=ET.parse(path, forbid_dtd=True, forbid_entities=True, forbid_external=True).getroot()
         for e in root.iter():e.tag=e.tag.split('}')[-1]
         systems={e.text.strip() for e in root.iter('座標系') if e.text}
         import re
