@@ -1,6 +1,6 @@
 # Shima Survey Tools（しま測量座標）
 
-Japanese-language QGIS plugin for surveying workflows. Version 0.4.7 (non-experimental release).
+Japanese-language QGIS plugin for surveying workflows. Version 0.4.8 (non-experimental release).
 
 ## Features / 機能
 - Japanese plane rectangular coordinates: X north, Y east; optional height.
@@ -46,10 +46,12 @@ CSV直接参照・一時レイヤ・GeoPackageから選択できます。直接�
 ## v0.4.5 — Qt6 compatibility
 Use the scoped WriterError.NoError enum for GeoPackage export. Runtime testing pending.
 
-## v0.4.6 — Non-experimental release / 通常公開版
-Plugin metadata is now non-experimental. No functional changes from v0.4.5. MOJ XML import remains experimental. Runtime testing is pending.
-
-プラグイン全体を通常公開版に変更しました。機能変更はありません。法務局地図XML読み込みは引き続き試験機能です。
+## v0.4.6 — Non-experimental release
+Plugin metadata is non-experimental. MOJ XML import remains experimental.
 
 ## v0.4.7 — Documentation / 操作マニュアル
 Updated the plugin homepage to the bilingual user guide. No functional changes.
+
+## 0.4.8
+Shared SIMA parser; open connections imported as lines.
+SIMA解析共通化・開放結線のライン取込。

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Masahiro Uchino
 import csv, math, io
+from . import shima_sima as core
 from qgis.PyQt.QtWidgets import QFileDialog, QMessageBox, QInputDialog
 from qgis.PyQt.QtCore import QMetaType, QUrl
 from qgis.PyQt.QtGui import QDesktopServices
@@ -31,26 +32,24 @@ class Extra:
     def sima_parcels(self):
         path,_=QFileDialog.getOpenFileName(self.dock,'SIMA画地','','SIMA (*.sim *.sima);;All (*)')
         if not path:return
-        raw=open(path,'rb').read()
-        try:s=raw.decode('utf-8-sig')
-        except UnicodeDecodeError:s=raw.decode('cp932')
-        pts={}; parcels=[]; ring=None
-        for r in csv.reader(io.StringIO(s)):
-            if not r:continue
-            t=r[0].strip()
-            if t=='A01':
-                if r[1] in pts:raise ValueError('重複点番号')
-                pts[r[1]]=(float(r[3]),float(r[4]),self.parse_h(r[5] if len(r)>5 else None))
-            elif t=='D00':
-                if ring is not None:raise ValueError('D99欠落')
-                name=r[2]; ring=[]
-            elif t=='B01' and ring is not None:ring.append(pts[r[1]])
-            elif t=='D99' and ring is not None:
-                if len(ring)<3:raise ValueError('構成点不足')
-                if ring[0]!=ring[-1]:ring.append(ring[0])
-                parcels.append((name,[ring]));ring=None
-        if ring is not None:raise ValueError('D99欠落')
-        self.polygons(parcels,'SIMA画地',True,True)
+        rs=core.records(core.decode(open(path,'rb').read()))
+        parcels=[]; lines=[]
+        for g in core.geometry(rs,core.points(rs)):
+            ring=[core.xyz(a) for a in g['points']]
+            if g['open']: lines.append((g['name'],ring))
+            else:
+                if ring[0]!=ring[-1]: ring.append(ring[0])
+                parcels.append((g['name'],[ring]))
+        if not parcels and not lines:raise ValueError('画地・結線なし')
+        if parcels:self.polygons(parcels,'SIMA画地',True,True)
+        if lines:
+            v=QgsVectorLayer('LineStringZ?crs='+self.survey().authid(),'SIMA開放結線','memory'); p=v.dataProvider(); p.addAttributes([QgsField('name',FIELD_STRING)]); v.updateFields(); fs=[]
+            for name,ring in lines:
+                g=QgsGeometry(QgsLineString([QgsPoint(y,x,h if h is not None else float('nan')) for x,y,h in ring]))
+                if g.isEmpty():raise ValueError('不正な結線: '+name)
+                f=QgsFeature(v.fields()); f.setGeometry(g); f.setAttributes([name]); fs.append(f)
+            if not p.addFeatures(fs)[0]:raise ValueError('結線作成失敗')
+            v.updateExtents(); self.add_import_layer(v)
     def export_parcels(self):
         v=self.iface.activeLayer()
         if not isinstance(v,QgsVectorLayer) or v.geometryType()!=Qgis.GeometryType.Polygon:raise ValueError('ポリゴンレイヤーを選択')

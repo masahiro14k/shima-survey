@@ -1,3 +1,4 @@
+from . import shima_sima as core
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Masahiro Uchino
 import csv, math
@@ -205,11 +206,11 @@ class Plugin(Extra):
             if sima: raise ValueError('SIMAは一時レイヤまたはGeoPackageを選択してください。')
             return self.load_csv_reference(path,data,encoding)
         rows=[]
-        for r in csv.reader(data.splitlines()):
-            if not r:continue
-            if sima:
-                if r[0].strip()=='A01': rows.append((r[2],float(r[3]),float(r[4]),self.parse_h(r[5] if len(r)>5 else None)))
-            elif r[0].strip().lower() not in ('name','点名'): rows.append((r[0],float(r[1]),float(r[2]),self.parse_h(r[3] if len(r)>3 else None)))
+        if sima:
+            rows=[(a[2],*core.xyz(a)) for a in core.points(core.records(core.decode(raw))).values()]
+        else:
+            for r in csv.reader(data.splitlines()):
+                if r and r[0].strip().lower() not in ('name','点名'): rows.append((r[0],float(r[1]),float(r[2]),self.parse_h(r[3] if len(r)>3 else None)))
         self.layer(rows,'SIMA測点' if sima else 'CSV測点',True)
     def add_import_layer(self, layer):
         project=QgsProject.instance()
