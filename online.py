@@ -11,7 +11,7 @@ ROOT='https://gic-shizuoka.s3.ap-northeast-1.amazonaws.com/'
 PATHS=['2025/Vectortile/mw/LP/merge/ortho','2022/Vectortile2025/LP22/TIF','2021/Vectortile2025/LPORTHO','2020/Vectortile2025/LPORTHO','2023/Vectortile2025/s-alps/ORTHO','2025/Vectortile/mw/ALB/ortho','2022/Vectortile2025/ALB22/TIF','2021/Vectortile2025/ALBORTHO','2020/Vectortile2025/ALBORTHO']
 def fetch(url,limit):
     try:
-        with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'ShimaSurvey/0.4.14'}),timeout=15) as r:
+        with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'ShimaSurvey/0.4.16'}),timeout=15) as r:
             b=r.read(limit+1)
             if len(b)>limit: raise ValueError('取得容量上限')
             return b
@@ -108,14 +108,96 @@ def obtain(task,seen,cache,destination=None):
         except Exception as exc:errors.append(name+': '+str(exc))
     return rows,errors
 
+def world_values(gt):
+    x,a,c,y,d,e=gt
+    return a,d,c,e,x+(a+c)/2,y+(d+e)/2
+
+def write_sidecars(path,gt,wkt,source,original=None):
+    path.with_suffix('.tfw').write_bytes(original if original is not None else ('\n'.join(format(v,'.17g') for v in world_values(gt))+'\n').encode('ascii'))
+    path.with_suffix('.prj').write_text(wkt,encoding='utf-8')
+    path.with_suffix('.txt').write_text('静岡県 VIRTUAL SHIZUOKA / CC BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/\n'+source+'\n',encoding='utf-8')
+
+def export_images(task,seen,destination,merge):
+    # Unique directory prevents overwriting existing CAD source files.
+    out=destination/('VIRTUAL_SHIZUOKA_'+uuid.uuid4().hex[:12]);out.mkdir()
+    rows=[];errors=[];spec=[]
+    for name,(url,e,n) in seen.items():
+        if task.isCanceled():return None
+        path=out/(name+'.tif')
+        try:
+            raw=fetch(url,80*1024**2)
+            if not raw:raise ValueError('画像なし')
+            with zipfile.ZipFile(io.BytesIO(raw)) as zz:
+                info=next(i for i in zz.infolist() if i.filename.lower().endswith(('.tif','.tiff')))
+                if info.file_size>160*1024**2:raise ValueError('TIFF too large')
+                path.write_bytes(zz.read(info))
+                tfw=next((i for i in zz.infolist() if i.filename.lower().endswith('.tfw') and pathlib.PurePosixPath(i.filename).stem.lower()==pathlib.PurePosixPath(info.filename).stem.lower()),None)
+                original=zz.read(tfw) if tfw and tfw.file_size<4096 else None
+            ds=gdal.Open(str(path))
+            if ds is None:raise ValueError('TIFF invalid')
+            gt=ds.GetGeoTransform(can_return_null=True);wkt=ds.GetProjection();width,height=ds.RasterXSize,ds.RasterYSize
+            if original is not None:
+                a,d,c,f,x,y=map(float,original.split());gt=(x-(a+c)/2,a,c,y-(d+f)/2,d,f)
+            if gt is None:raise ValueError('位置情報なし：推定せず保存中止')
+            if not all(math.isfinite(v) for v in gt) or abs(gt[1]*gt[5]-gt[2]*gt[4])<1e-20:raise ValueError('位置情報不正')
+            if not wkt:
+                sr=osr.SpatialReference();sr.ImportFromEPSG(6676);wkt=sr.ExportToWkt()
+            sr=osr.SpatialReference();sr.ImportFromWkt(wkt);expected=osr.SpatialReference();expected.ImportFromEPSG(6676)
+            if not sr.IsSame(expected):raise ValueError('第8系以外の画像')
+            # Validate source footprint against index; never silently move imagery.
+            corners=[(gt[0]+i*gt[1]+j*gt[2],gt[3]+i*gt[4]+j*gt[5]) for i,j in [(0,0),(width,0),(0,height),(width,height)]]
+            if max(abs(min(x for x,y in corners)-e),abs(max(x for x,y in corners)-e-400),abs(max(y for x,y in corners)-n),abs(min(y for x,y in corners)-n+300))>max(2,2*abs(gt[1]),2*abs(gt[5])):raise ValueError('図枠と画像位置が不一致')
+            signature=(ds.RasterCount,tuple(ds.GetRasterBand(i).DataType for i in range(1,ds.RasterCount+1)))
+            ds=None
+            write_sidecars(path,gt,wkt,url+'\nOriginal TIFF (unchanged)',original)
+            rows.append((name,str(path)));spec.append((path,gt,wkt,width,height,signature))
+        except Exception as exc:
+            ds=None
+            for suffix in ('.tif','.tfw','.prj','.txt'):path.with_suffix(suffix).unlink(missing_ok=True)
+            errors.append(name+': '+str(exc))
+    if merge and spec and not errors and not task.isCanceled():
+        target=out/'merged.tif';vrt=None;result=None
+        try:
+            _,base,wkt,_,_,sig=spec[0];a=base[1];b=base[5]
+            if a<=0 or b>=0:raise ValueError('画素方向が不正')
+            for path,gt,_,w,h,signature in spec:
+                if signature!=sig or abs(gt[2])+abs(gt[4])>1e-10 or abs(gt[1]-a)>1e-10 or abs(gt[5]-b)>1e-10 or any(abs(v-round(v))>1e-6 for v in ((gt[0]-base[0])/a,(gt[3]-base[3])/b)):raise ValueError('画素格子・バンドが異なるため結合不可（区画別保存済み）')
+            left=min(g[0] for _,g,_,_,_,_ in spec);right=max(g[0]+w*a for _,g,_,w,_,_ in spec);top=max(g[3] for _,g,_,_,_,_ in spec);bottom=min(g[3]+h*b for _,g,_,_,h,_ in spec)
+            if (right-left)/a*(top-bottom)/(-b)>250000000:raise ValueError('結合画像の容量上限')
+            # Explicit VRT source georeferencing, including original TFW priority.
+            sources=[]
+            for i,(path,gt,wkt0,w,h,_) in enumerate(spec):
+                v=gdal.Translate(str(out/f'_source{i}.vrt'),str(path),format='VRT');v.SetGeoTransform(gt);v.SetProjection(wkt0);v=None;sources.append(str(out/f'_source{i}.vrt'))
+            vrt=gdal.BuildVRT(str(out/'_merge.vrt'),sources,options=gdal.BuildVRTOptions(resolution='user',xRes=a,yRes=-b,outputBounds=(left,bottom,right,top),addAlpha=False))
+            if vrt is None:raise ValueError('VRT作成失敗')
+            result=gdal.Translate(str(target),vrt,format='GTiff',creationOptions=['COMPRESS=LZW','BIGTIFF=IF_SAFER'],callback=lambda *_:0 if task.isCanceled() else 1)
+            if result is None or task.isCanceled():raise ValueError('結合中止')
+            gt=result.GetGeoTransform();result=None;vrt=None
+            write_sidecars(target,gt,wkt,'Mosaic / 結合画像\n'+'\n'.join(v[0] for v in seen.values()));rows.append(('結合',str(target)))
+        except Exception as exc:
+            result=None;vrt=None
+            for suffix in ('.tif','.tfw','.prj','.txt'):target.with_suffix(suffix).unlink(missing_ok=True)
+            errors.append(str(exc))
+        finally:
+            for v in out.glob('_*.vrt'):v.unlink(missing_ok=True)
+    return rows,errors
+
 class Online:
     def __init__(self,p):
         self.p=p;self.active=set();self.layers={};self.task=None;self.fixed_task=None;self.serial=0;self.generation=0;self.closed=False;self.cache=pathlib.Path(tempfile.mkdtemp(prefix='shima_online_'));self.index_cache=OrderedDict();self.lock=threading.Lock();self.timer=QTimer();self.timer.setSingleShot(True);self.timer.timeout.connect(self.start);p.canvas.extentsChanged.connect(self.queue);p.iface.projectRead.connect(self.reset);p.iface.newProjectCreated.connect(self.reset)
+    def cancel_auto(self):
+        task, self.task = self.task, None
+        self.cancel_task(task)
+    @staticmethod
+    def cancel_task(task):
+        if task is not None:
+            try: task.cancel()
+            except RuntimeError: pass  # QGIS may already have destroyed the wrapper.
     def reset(self):
         self.active.clear();self.serial+=1;self.generation+=1;self.timer.stop();self.remove('ortho');self.sync_button()
-        for task in (self.task,self.fixed_task):
-            if task:task.cancel()
-        self.task=None;self.fixed_task=None
+        self.cancel_auto()
+        task, self.fixed_task = self.fixed_task, None
+        self.cancel_task(task)
     def close(self):
         self.closed=True;self.reset();self.p.canvas.extentsChanged.disconnect(self.queue);self.p.iface.projectRead.disconnect(self.reset);self.p.iface.newProjectCreated.disconnect(self.reset)
     def toggle(self,k):
@@ -130,8 +212,9 @@ class Online:
         for i in self.layers.pop(k,[]):QgsProject.instance().removeMapLayer(i)
     def queue(self):
         self.serial+=1
-        if self.task:self.task.cancel()
-        if self.active:self.timer.start(650)
+        self.cancel_auto()
+        self.timer.stop()
+        if self.active and not self.closed:self.timer.start(650)
     def extent(self):
         canvas=self.p.canvas;project=QgsProject.instance();crs=canvas.mapSettings().destinationCrs();ext=canvas.extent()
         def box(epsg):
@@ -141,6 +224,7 @@ class Online:
     def start(self):
         if not self.active or self.closed:return
         b,plane,scale=self.extent();serial=self.serial
+        self.cancel_auto()
         if scale>2500 or (plane[2]-plane[0])*(plane[3]-plane[1])>16*120000:
             self.remove('ortho');return
         def work(task):
@@ -162,7 +246,7 @@ class Online:
             for name,path in rows:self.add(name,path,ids,False)
             self.layers['ortho']=ids;self.message(msg+'：'+str(len(ids))+'区画'+('／取得失敗あり' if errors else ''))
         self.task=QgsTask.fromFunction('オルソ自動表示',work,on_finished=done);QgsApplication.taskManager().addTask(self.task)
-    def fixed(self):
+    def fixed(self, export=False):
         if self.fixed_task:self.message('固定取得処理中です。');return
         b,plane,scale=self.extent();generation=self.generation
         if (plane[2]-plane[0])*(plane[3]-plane[1])>24*120000 or len(tiles(b,14))>16:self.message('表示範囲が広すぎます。拡大してください。');return
@@ -180,18 +264,27 @@ class Online:
             if QMessageBox.question(self.p.iface.mainWindow(),'オルソ固定取得',f'{len(seen)}区画を保存しますか？'+('（索引の一部取得失敗）' if errors else ''),yes|no,no)!=yes:return
             folder=QFileDialog.getExistingDirectory(self.p.iface.mainWindow(),'オルソ画像保存先')
             if not folder:return
+            merge=False; add_layers=True
+            if export:
+                merge=QMessageBox.question(self.p.iface.mainWindow(),'保存形式','結合画像も保存しますか？（区画別原画像は常に保存）',yes|no,no)==yes
+                add_layers=QMessageBox.question(self.p.iface.mainWindow(),'レイヤー追加','保存した画像をQGISにも追加しますか？',yes|no,no)==yes
             def download(task):
-                with self.lock:return obtain(task,seen,self.cache,pathlib.Path(folder))
+                with self.lock:
+                    if export:return export_images(task,seen,pathlib.Path(folder),merge)
+                    return obtain(task,seen,self.cache,pathlib.Path(folder))
             def finish(exc,result=None):
                 if self.closed or generation!=self.generation:return
                 self.fixed_task=None
                 if exc:self.message(str(exc));return
                 if result is None:return
                 rows,errs=result;ids=[]
-                for name,path in rows:self.add(name,path,ids,True)
-                self.message(f'固定取得：{len(ids)}区画／失敗 {len(errs)+len(rows)-len(ids)}区画')
+                if add_layers:
+                    for name,path in rows:self.add(name,path,ids,True)
+                self.message(f'保存：{len(rows)}画像／エラー {len(errs)}件'+('：'+'；'.join(errs) if errs else ''))
             self.fixed_task=QgsTask.fromFunction('オルソ固定取得',download,on_finished=finish);QgsApplication.taskManager().addTask(self.fixed_task)
         self.fixed_task=QgsTask.fromFunction('オルソ区画確認',work,on_finished=done);QgsApplication.taskManager().addTask(self.fixed_task)
+    def export_ortho(self):
+        self.fixed(export=True)
     def add(self,name,path,ids,fixed):
         p=QgsProject.instance();l=QgsRasterLayer(path,('固定' if fixed else '自動')+' VIRTUAL SHIZUOKA '+name)
         if not l.isValid():return

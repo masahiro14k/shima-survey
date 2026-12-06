@@ -2,11 +2,11 @@
 name=Shima Survey Tools（しま測量座標）
 qgisMinimumVersion=3.28
 qgisMaximumVersion=4.99
-version=0.4.14
+version=0.4.16
 author=Masahiro Uchino
 email=masahiro14k@gmail.com
-description=Surveying coordinate and SIMA tools for Japanese surveying workflows.
-about=Supports Japanese plane rectangular coordinates (X north, Y east), CSV point exchange and unified SIMA point, parcel and line import/export, CSV direct reference and optional persistent GeoPackage import, survey calculations and background maps. Height datum conversion is not performed. Online VIRTUAL SHIZUOKA ortho preview and fixed local imagery acquisition; local raster loading. Japanese user interface. Verify results before professional use.
+description=Japanese surveying coordinates, SIMA and GIS tools. / 日本の測量座標・SIMA・GIS実務支援ツール。
+about=Supports Japanese plane rectangular coordinates (X north, Y east), CSV point exchange and unified SIMA point, parcel and line import/export, CSV direct reference and optional persistent GeoPackage import, survey calculations and background maps. Height datum conversion is not performed. Online VIRTUAL SHIZUOKA ortho preview and fixed local imagery acquisition; local raster loading; original TIFF and world file export, optional mosaic. Japanese user interface. Verify results before professional use. / 日本の測量座標（X＝北、Y＝東）、SIMA統合入出力（測点・画地・開放結線）、CSV入出力・直接参照、GeoPackage保存、距離・面積・方向角計算、背景地図、バーチャル静岡オルソ画像の自動表示・固定取得・原画像とワールドファイル保存・結合保存に対応。標高換算は行いません。実務利用前に成果を確認してください。
 category=Vector
 icon=icon.png
 homepage=https://masahiro-shizuoka.jp/note/qgis-shima-survey/
@@ -15,7 +15,9 @@ tracker=https://github.com/masahiro14k/shima-survey/issues
 tags=japan,survey,sima,cadastre,coordinates
 experimental=False
 deprecated=False
-changelog=0.4.14: Fixed ortho acquisition; automatic acquisition limits. / オルソ固定取得・自動取得制限。
+changelog=0.4.16: Export original TIFF, TFW, PRJ and attribution; optional aligned mosaic. / 原画像・ワールドファイル・座標系・出典保存、画素格子一致時の結合保存。
+    0.4.15: Fix cancellation of completed ortho tasks and clear stale task references. / オルソ取得終了後のタスク参照・キャンセル処理を修正。
+    0.4.14: Fixed ortho acquisition; automatic acquisition limits. / オルソ固定取得・自動取得制限。
     0.4.13: Remove point cloud tools; show ortho ON/OFF state. / 点群機能廃止・オルソ表示状態を明示。
     0.4.12: Online ortho and RGB point preview (trial). / オルソ・RGB点群オンライン参考表示。
     0.4.11: Unified SIMA import/export; removed experimental MOJ XML import. / SIMA入出力統合・法務局XML試験機能廃止。

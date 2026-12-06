@@ -38,7 +38,7 @@ class Plugin(Extra):
         idx=self.crs.findData(int(QSettings().value('shima_survey/epsg',6676))); self.crs.setCurrentIndex(max(0,idx))
         self.crs.currentIndexChanged.connect(lambda _:QSettings().setValue('shima_survey/epsg',self.crs.currentData()))
         self.online=Online(self)
-        for label,fn in [('プロジェクト座標系にも適用',self.apply_crs),('背景地図を一括登録',self.register_maps),('背景地図を直接表示',self.add_background),('バーチャル静岡　OFF',lambda:self.online.toggle('ortho')),('現在の表示範囲を固定取得',self.online.fixed),('バーチャル静岡 オルソ画像（ファイル）',self.virtual_ortho),('バーチャル静岡 データ取得先',lambda:self.website('https://virtualshizuokaproject.my.canva.site/'))]:
+        for label,fn in [('プロジェクト座標系にも適用',self.apply_crs),('背景地図を一括登録',self.register_maps),('背景地図を直接表示',self.add_background),('バーチャル静岡　OFF',lambda:self.online.toggle('ortho')),('現在の表示範囲を固定取得',lambda:self.online.fixed()),('オルソ画像・ワールドファイル保存',self.online.export_ortho),('バーチャル静岡 オルソ画像（ファイル）',self.virtual_ortho),('バーチャル静岡 データ取得先',lambda:self.website('https://virtualshizuokaproject.my.canva.site/'))]:
             b=QPushButton(label); b.clicked.connect(lambda checked=False,f=fn:self.guard(f)); l.addWidget(b)
             if label=="バーチャル静岡　OFF":
                 self.ortho_button=b; b.setCheckable(True); self.online.sync_button()
