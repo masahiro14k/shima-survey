@@ -1,22 +1,113 @@
 # Shima Survey Tools（しま測量座標）
 
-Japanese-language QGIS plugin for surveying workflows. Version 0.4.21 (non-experimental release).
+**日本の測量実務に対応した無料・オープンソースのQGISプラグイン**  
+A free, open-source QGIS plugin for Japanese surveying workflows.
 
-## Features / 機能
-- Japanese plane rectangular coordinates: X north, Y east; optional height.
-- CSV point exchange; unified SIMA point, parcel and open line import/export (straight geometries only).
-- Survey calculations and background map connections.
-- Links to Shima Kouzu and Shima Map.
+**Version 0.4.21 — Non-experimental release**
 
-日本の測量座標、CSV・SIMA入出力、画地、背景地図、測量計算を支援します。標高成果の換算は行いません。
+## 概要 / Overview
+
+土地家屋調査士・測量技術者・自治体職員などのGIS活用を支援します。日本の測量座標、測量成果の管理、背景地図、バーチャル静岡のオルソ画像を活用できます。
+
+Designed to support Japanese land surveyors, cadastral professionals and local government staff with survey data management and geographic information.
+
+## 主な機能 / Features
+
+### 測量座標・計算 / Coordinates and calculations
+- 日本の測量座標（X＝北、Y＝東、H＝標高）・平面直角座標系 / Japanese plane rectangular coordinates (X north, Y east, optional height).
+- 距離・面積・方向角の計算 / Distance, area and survey direction angle calculations.
+- 背景地図の登録 / Background map connections.
+
+### SIMA・CSV / Survey data exchange
+- SIMA測点・画地・開放結線の統合入出力 / Unified SIMA point, parcel and open line import/export.
+- 点名・画地名の自動ラベル、平面面積属性（㎡） / Automatic labels and planar parcel area attributes.
+- CSV入出力・直接参照、一時レイヤー・GeoPackage / CSV exchange, direct referencing, temporary layers and GeoPackage storage.
+- UTF-8・CP932対応 / UTF-8 and CP932 support (CSV provider compatibility requires testing).
+
+GeoPackageは新規ファイルに保存し、既存ファイルは上書きしません。レイヤーごとに保存先を指定します。CSV直接参照では元CSVを保持してください。このモードではSIMA読み込みは無効です。
+
+GeoPackage output uses new files without overwriting existing files; destinations are selected per layer. Keep source CSV files in direct reference mode, in which SIMA import is disabled.
+
+SIMA保存は同一測量座標系のレイヤーを対象とします。C03線属性は再出力されず、C01/C02、曲線、穴のある画地、マルチパート形状には対応しません。
+
+SIMA export requires a common survey CRS. C03 attributes are not re-exported; C01/C02, curves, holes and multipart geometries are unsupported.
+
+## バーチャル静岡 / VIRTUAL SHIZUOKA
+
+### 自動表示・固定取得 / Automatic preview and fixed acquisition
+- 自動表示：ON/OFF、縮尺1/2500またはそれより大きな縮尺、最大16区画。
+- 固定取得：現在の表示範囲から最大24区画を確認後に保存。自動表示OFFでも固定レイヤーは残ります。
+- 自動表示は一時キャッシュを参照するため、プロジェクト保存前にOFFにしてください。
+
+Automatic preview follows map navigation at 1:2500 or closer, up to 16 meshes. Fixed acquisition saves up to 24 meshes to a permanent folder after confirmation. Fixed layers remain after disabling preview. Disable automatic preview before saving the project.
+
+### 測量CAD向け画像保存 / CAD imagery export
+
+「オルソ画像・ワールドファイル保存」から、現在の表示範囲の最大24区画を取得できます。区画別・結合のみ・両方を選択でき、QGISへの追加は任意（初期OFF）です。
+
+The CAD export button supports up to 24 meshes from the current extent. Select individual meshes, mosaic only, or both. QGIS layer loading is optional and off by default.
+
+| File | 内容 / Description |
+|---|---|
+| .tif | オルソ画像 / Ortho imagery |
+| .tfw | ワールドファイル / World file |
+| .prj | 座標系情報 / CRS information |
+| .txt | 寸法・座標・出典 / Dimensions, coordinates and attribution |
+| _CAD座標.txt | CAD貼り付け専用座標 / CAD coordinate-only text |
+
+原画像TIFFを保持し、TFWは原本があれば保存、なければ画像内の位置情報から生成します。結合は画素格子・座標系・バンド等が適合する画像に限り、再投影や解像度変更を行いません。位置情報が不明・不整合な画像は除外し、結合失敗時には取得済み区画別画像を保持します。
+
+Original TIFF bytes and available original TFW files are preserved for individual exports. Missing world files are generated from embedded georeferencing. Mosaic export requires compatible pixel grids, CRS and bands, without reprojection or resizing. Missing or inconsistent georeferencing is rejected; acquired individual images are retained if mosaic creation fails.
+
+### CAD配置用寸法・座標 / CAD placement information
+
+区画別・結合画像とも、横幅・縦幅（m）、画素寸法・画素数、TFW左上画素中心、画像外縁4隅の測量座標を詳細TXTと完了画面で確認できます。TFWの基準は左上画素中心なので、外縁配置には半画素補正を考慮した座標を使用します。
+
+Both individual and mosaic images provide full width and height, pixel size/count, upper-left pixel centre and four outer corners in the detailed report and completion dialog. Outer corners account for the half-pixel offset for edge-based CAD placement.
+
+### CAD座標専用TXT・一括コピー / Coordinate TXT and clipboard copy
+
+画像ごとにUTF-8の `_CAD座標.txt` を保存します。点名・X（北）・Y（東）のタブ区切り、小数点以下9桁で、見出し・凡例・単位は含みません。完了画面で画像を選択し、4点を一括コピーできます。
+
+Each image has a headerless UTF-8 coordinate TXT containing point name, northing X and easting Y in metres, separated by tabs, with nine decimal places. Select an image in the completion dialog to copy its four rows.
+
+出力例 / Example:
+
+```text
+UL	-117600.000000000	-9600.000000000
+UR	-117600.000000000	-8400.000000000
+LL	-118500.000000000	-9600.000000000
+LR	-118500.000000000	-8400.000000000
+```
+
+凡例 / Legend: UL＝左上 / upper left; UR＝右上 / upper right; LL＝左下 / lower left; LR＝右下 / lower right.
+
+寸法は平面座標上の値です。表示桁数は位置精度を保証しません。CADでの座標系・配置基準・縮尺・位置を確認してください。
+
+Dimensions are projected grid distances. Decimal precision does not guarantee positional accuracy. Verify CRS, placement convention, scale and position in CAD.
+
+出典 / Attribution: 静岡県 / Shizuoka Prefecture VIRTUAL SHIZUOKA. Requests go directly to Shizuoka S3. 対象データの利用条件をご確認ください / Check applicable dataset licenses and terms.
+
+[データ取得先 / Data source](https://virtualshizuokaproject.my.canva.site/)
+
+## 関連Webアプリ / Related applications
+- [しま公図 / Shima Kouzu](https://masahiro-shizuoka.jp/tools/shima-kouzu/index.html)：公図閲覧・図面作成、対応する公共座標系データのGeoJSON活用 / Cadastral maps and supported georeferenced GeoJSON.
+- [しまマップ / Shima Map](https://masahiro-shizuoka.jp/tools/chizu/chizu.html)：土地調査・位置図作成 / Land investigation and location maps.
+- [測量アプリ一覧 / Surveying applications](https://masahiro-shizuoka.jp/survey-tools/)
 
 ## Documentation / 使用方法
 [Japanese and English user guide / 日本語・英語の操作マニュアル](https://masahiro-shizuoka.jp/note/qgis-shima-survey/)
 
 ## Installation / インストール
+[QGIS公式プラグインページ / Official repository](https://plugins.qgis.org/plugins/shima_survey/)
+
 Install the plugin ZIP using QGIS Plugin Manager (Install from ZIP). QGIS 3.28 is the declared minimum inherited from the original package; compatibility has not been independently verified. QGIS 4.x installation is enabled; Qt5/Qt6 field type compatibility is included. Actual operation on QGIS 3.x and 4.x has not been independently verified.
 
 The plugin automatically changes project coordinate display order and registers background map connections on activation. Check project settings and coordinate systems before use. Verify all results against authoritative survey data. Map providers' attribution and usage conditions apply.
+
+標高成果の換算は行いません。背景地図・オルソ画像は筆界を証明するものではありません。座標系・計算結果を確認し、正式な測量成果と照合してください。
+
+Height datum conversion is not performed. Background imagery does not establish legal boundaries.
 
 ## License / ライセンス
 Copyright (C) 2026 Masahiro Uchino. Licensed under GNU GPL version 2 or (at your option) any later version. See LICENSE. External web services and map data are not licensed by this notice.
@@ -26,6 +117,8 @@ Copyright (C) 2026 Masahiro Uchino. Licensed under GNU GPL version 2 or (at your
 - https://github.com/masahiro14k/shima-survey/issues
 - masahiro14k@gmail.com
 
+
+## 更新履歴 / Changelog
 
 ## v0.4.3 — GeoPackage import
 Choose persistent GeoPackage or temporary layer before importing CSV points, SIMA points or SIMA parcels. Save to a new .gpkg file; existing files are not overwritten. Save the QGIS project separately. Keep the GeoPackage file. Runtime testing is pending.
