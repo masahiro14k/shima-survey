@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 import shutil, uuid, math, io, zipfile, hashlib, tempfile, pathlib, urllib.request, urllib.error, gzip, re
 from qgis.PyQt.QtCore import QTimer, QUrl
-from qgis.PyQt.QtWidgets import QFileDialog, QMessageBox
+from qgis.PyQt.QtWidgets import QFileDialog, QMessageBox, QDialog, QVBoxLayout, QLabel, QComboBox, QCheckBox, QDialogButtonBox, QPlainTextEdit, QPushButton
 from collections import OrderedDict
 import threading
 from qgis.core import (QgsProject,QgsCoordinateReferenceSystem,QgsCoordinateTransform,QgsRectangle,QgsRasterLayer,QgsTask,QgsApplication)
@@ -112,12 +112,48 @@ def world_values(gt):
     x,a,c,y,d,e=gt
     return a,d,c,e,x+(a+c)/2,y+(d+e)/2
 
+def mosaic_dimensions(gt,width,height):
+    # GDAL origin is the outer corner; TFW origin is the first pixel centre.
+    a,d,c,e,xc,yc=world_values(gt)
+    summary = (f'座標系 / CRS: JGD2011 第8系 / EPSG:6676\n'
+            f'横幅 / Image width: {width*math.hypot(a,d):.9f} m\n'
+            f'縦幅 / Image height: {height*math.hypot(c,e):.9f} m\n'
+            f'画素数 / Pixels: {width} x {height}\n'
+            f'画素寸法 / Pixel size: {math.hypot(a,d):.9f} x {math.hypot(c,e):.9f} m\n'
+            f'TFW 左上画素中心 / Upper-left pixel centre: X(北/N)={yc:.9f}, Y(東/E)={xc:.9f} m\n'
+            f'画像左上外縁 / Upper-left outer corner: X(北/N)={gt[3]:.9f}, Y(東/E)={gt[0]:.9f} m\n'
+            f'左上から右上の画素中心間距離 / First-to-last column centre distance: {(width-1)*math.hypot(a,d):.9f} m\n'
+            '寸法は平面座標上の値 / Dimensions are projected grid distances.')
+    return summary + '\n\nCAD配置用・画像外縁4隅 / CAD placement: four outer corners\n' + corner_tsv(gt,width,height) + '\n\n' + CORNER_LEGEND
+
+CORNER_LEGEND = '凡例 / Legend: UL=左上, UR=右上, LL=左下, LR=右下。列 / Columns: 点名, X(北/N), Y(東/E); m; TAB. CADでは画像外縁を使用 / Use outer corners for edge-based CAD placement.'
+
+def corner_tsv(gt,width,height):
+    _,a,c,_,d,e=gt
+    corners = []
+    for label, i, j in [('UL',0,0),('UR',width,0),('LL',0,height),('LR',width,height)]:
+        east = gt[0]+i*a+j*c
+        north = gt[3]+i*d+j*e
+        corners.append(f'{label}\t{north:.9f}\t{east:.9f}')
+    return '\n'.join(corners)
+
+def cad_text_path(path):
+    return path.with_name(path.stem + '_CAD座標.txt')
+
+def remove_export_files(path):
+    for suffix in ('.tif','.tfw','.prj','.txt'):
+        path.with_suffix(suffix).unlink(missing_ok=True)
+    cad_text_path(path).unlink(missing_ok=True)
+
 def write_sidecars(path,gt,wkt,source,original=None):
     path.with_suffix('.tfw').write_bytes(original if original is not None else ('\n'.join(format(v,'.17g') for v in world_values(gt))+'\n').encode('ascii'))
     path.with_suffix('.prj').write_text(wkt,encoding='utf-8')
     path.with_suffix('.txt').write_text('静岡県 VIRTUAL SHIZUOKA / CC BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/\n'+source+'\n',encoding='utf-8')
+    if 'CAD配置用・画像外縁4隅 / CAD placement: four outer corners\n' in source:
+        block=source.split('CAD配置用・画像外縁4隅 / CAD placement: four outer corners\n',1)[1].split('\n\n',1)[0]
+        cad_text_path(path).write_text(block+'\n',encoding='utf-8')
 
-def export_images(task,seen,destination,merge):
+def export_images(task,seen,destination,merge,merged_only=False):
     # Unique directory prevents overwriting existing CAD source files.
     out=destination/('VIRTUAL_SHIZUOKA_'+uuid.uuid4().hex[:12]);out.mkdir()
     rows=[];errors=[];spec=[]
@@ -149,11 +185,11 @@ def export_images(task,seen,destination,merge):
             if max(abs(min(x for x,y in corners)-e),abs(max(x for x,y in corners)-e-400),abs(max(y for x,y in corners)-n),abs(min(y for x,y in corners)-n+300))>max(2,2*abs(gt[1]),2*abs(gt[5])):raise ValueError('図枠と画像位置が不一致')
             signature=(ds.RasterCount,tuple(ds.GetRasterBand(i).DataType for i in range(1,ds.RasterCount+1)))
             ds=None
-            write_sidecars(path,gt,wkt,url+'\nOriginal TIFF (unchanged)',original)
+            write_sidecars(path,gt,wkt,url+'\nOriginal TIFF (unchanged)\n'+mosaic_dimensions(gt,width,height),original)
             rows.append((name,str(path)));spec.append((path,gt,wkt,width,height,signature))
         except Exception as exc:
             ds=None
-            for suffix in ('.tif','.tfw','.prj','.txt'):path.with_suffix(suffix).unlink(missing_ok=True)
+            remove_export_files(path)
             errors.append(name+': '+str(exc))
     if merge and spec and not errors and not task.isCanceled():
         target=out/'merged.tif';vrt=None;result=None
@@ -172,14 +208,19 @@ def export_images(task,seen,destination,merge):
             if vrt is None:raise ValueError('VRT作成失敗')
             result=gdal.Translate(str(target),vrt,format='GTiff',creationOptions=['COMPRESS=LZW','BIGTIFF=IF_SAFER'],callback=lambda *_:0 if task.isCanceled() else 1)
             if result is None or task.isCanceled():raise ValueError('結合中止')
-            gt=result.GetGeoTransform();result=None;vrt=None
-            write_sidecars(target,gt,wkt,'Mosaic / 結合画像\n'+'\n'.join(v[0] for v in seen.values()));rows.append(('結合',str(target)))
+            gt=result.GetGeoTransform();dimensions=mosaic_dimensions(gt,result.RasterXSize,result.RasterYSize);result=None;vrt=None
+            write_sidecars(target,gt,wkt,'Mosaic / 結合画像\n'+dimensions+'\n'+'\n'.join(v[0] for v in seen.values()));rows.append(('結合',str(target)))
         except Exception as exc:
             result=None;vrt=None
-            for suffix in ('.tif','.tfw','.prj','.txt'):target.with_suffix(suffix).unlink(missing_ok=True)
+            remove_export_files(target)
             errors.append(str(exc))
         finally:
             for v in out.glob('_*.vrt'):v.unlink(missing_ok=True)
+    if merged_only and not errors and any(name=='結合' for name,path in rows):
+        for name,path in rows:
+            if name!='結合':
+                remove_export_files(pathlib.Path(path))
+        rows=[row for row in rows if row[0]=='結合']
     return rows,errors
 
 class Online:
@@ -246,7 +287,7 @@ class Online:
             for name,path in rows:self.add(name,path,ids,False)
             self.layers['ortho']=ids;self.message(msg+'：'+str(len(ids))+'区画'+('／取得失敗あり' if errors else ''))
         self.task=QgsTask.fromFunction('オルソ自動表示',work,on_finished=done);QgsApplication.taskManager().addTask(self.task)
-    def fixed(self, export=False):
+    def fixed(self, export=False, mode=0, add_layers=True):
         if self.fixed_task:self.message('固定取得処理中です。');return
         b,plane,scale=self.extent();generation=self.generation
         if (plane[2]-plane[0])*(plane[3]-plane[1])>24*120000 or len(tiles(b,14))>16:self.message('表示範囲が広すぎます。拡大してください。');return
@@ -261,16 +302,12 @@ class Online:
             if not seen or len(seen)>24:self.message('対象 '+str(len(seen))+' 区画。固定取得は1〜24区画です。');return
             yes=QMessageBox.StandardButton.Yes if hasattr(QMessageBox,'StandardButton') else QMessageBox.Yes
             no=QMessageBox.StandardButton.No if hasattr(QMessageBox,'StandardButton') else QMessageBox.No
-            if QMessageBox.question(self.p.iface.mainWindow(),'オルソ固定取得',f'{len(seen)}区画を保存しますか？'+('（索引の一部取得失敗）' if errors else ''),yes|no,no)!=yes:return
+            if QMessageBox.question(self.p.iface.mainWindow(),('オルソ画像・ワールドファイル保存' if export else 'オルソ固定取得'),f'{len(seen)}区画を保存しますか？'+('（索引の一部取得失敗）' if errors else ''),yes|no,no)!=yes:return
             folder=QFileDialog.getExistingDirectory(self.p.iface.mainWindow(),'オルソ画像保存先')
             if not folder:return
-            merge=False; add_layers=True
-            if export:
-                merge=QMessageBox.question(self.p.iface.mainWindow(),'保存形式','結合画像も保存しますか？（区画別原画像は常に保存）',yes|no,no)==yes
-                add_layers=QMessageBox.question(self.p.iface.mainWindow(),'レイヤー追加','保存した画像をQGISにも追加しますか？',yes|no,no)==yes
             def download(task):
                 with self.lock:
-                    if export:return export_images(task,seen,pathlib.Path(folder),merge)
+                    if export:return export_images(task,seen,pathlib.Path(folder),mode!=0,mode==1)
                     return obtain(task,seen,self.cache,pathlib.Path(folder))
             def finish(exc,result=None):
                 if self.closed or generation!=self.generation:return
@@ -281,10 +318,46 @@ class Online:
                 if add_layers:
                     for name,path in rows:self.add(name,path,ids,True)
                 self.message(f'保存：{len(rows)}画像／エラー {len(errs)}件'+('：'+'；'.join(errs) if errs else ''))
+                if export and rows:
+                    dialog=QDialog(self.p.iface.mainWindow());dialog.setWindowTitle('画像の実寸・CAD配置座標');dialog.resize(760,480)
+                    layout=QVBoxLayout(dialog);layout.addWidget(QLabel(f'{len(rows)}画像を保存しました。画像を選択して座標を一括コピーできます。'))
+                    choice=QComboBox(dialog);layout.addWidget(choice)
+                    for name,path in rows:choice.addItem(name,str(path))
+                    details=QLabel();details.setWordWrap(True);layout.addWidget(details)
+                    coords=QPlainTextEdit(dialog);coords.setReadOnly(True);layout.addWidget(coords)
+                    legend=QLabel(CORNER_LEGEND);legend.setWordWrap(True);layout.addWidget(legend)
+                    copy=QPushButton('4点の座標を一括コピー',dialog);layout.addWidget(copy)
+                    def refresh(*_):
+                        path=pathlib.Path(choice.currentData())
+                        try:
+                            report=path.with_suffix('.txt').read_text(encoding='utf-8')
+                            summary=report.split('座標系 / CRS:',1)[1].split('CAD配置用・画像外縁4隅',1)[0]
+                            details.setText('座標系 / CRS:'+summary.strip())
+                            coords.setPlainText(cad_text_path(path).read_text(encoding='utf-8').rstrip('\n'));copy.setEnabled(True)
+                        except (OSError,IndexError) as err:
+                            details.setText(str(err));coords.clear();copy.setEnabled(False)
+                    def copy_coords():
+                        QgsApplication.clipboard().setText(coords.toPlainText())
+                    choice.currentIndexChanged.connect(refresh);copy.clicked.connect(copy_coords);refresh()
+                    enum=getattr(QDialogButtonBox,'StandardButton',QDialogButtonBox)
+                    buttons=QDialogButtonBox(enum.Close,dialog);buttons.rejected.connect(dialog.reject);layout.addWidget(buttons)
+                    (getattr(dialog,'exec',None) or dialog.exec_)()
+
             self.fixed_task=QgsTask.fromFunction('オルソ固定取得',download,on_finished=finish);QgsApplication.taskManager().addTask(self.fixed_task)
         self.fixed_task=QgsTask.fromFunction('オルソ区画確認',work,on_finished=done);QgsApplication.taskManager().addTask(self.fixed_task)
     def export_ortho(self):
-        self.fixed(export=True)
+        if self.fixed_task is not None:
+            self.message('固定取得処理中です。');return
+        dialog=QDialog(self.p.iface.mainWindow());dialog.setWindowTitle('オルソ画像・ワールドファイル保存')
+        layout=QVBoxLayout(dialog);layout.addWidget(QLabel('保存形式を選択してください（TIFF・TFW・PRJ・出典TXT）'))
+        choice=QComboBox(dialog);choice.addItems(['区画別保存（個別TIFF＋TFW）','結合保存（1枚のTIFF＋TFW）','区画別・結合の両方を保存']);layout.addWidget(choice)
+        note=QLabel('結合できない場合は取得済みの区画別画像を残します。');note.setWordWrap(True);layout.addWidget(note)
+        layers=QCheckBox('QGISにもレイヤーを追加する',dialog);layout.addWidget(layers)
+        enum=getattr(QDialogButtonBox,'StandardButton',QDialogButtonBox)
+        buttons=QDialogButtonBox(enum.Ok|enum.Cancel,dialog);buttons.accepted.connect(dialog.accept);buttons.rejected.connect(dialog.reject);layout.addWidget(buttons)
+        run=getattr(dialog,'exec',None) or dialog.exec_
+        if run()!=getattr(getattr(QDialog,'DialogCode',QDialog),'Accepted'):return
+        self.fixed(export=True,mode=choice.currentIndex(),add_layers=layers.isChecked())
     def add(self,name,path,ids,fixed):
         p=QgsProject.instance();l=QgsRasterLayer(path,('固定' if fixed else '自動')+' VIRTUAL SHIZUOKA '+name)
         if not l.isValid():return
