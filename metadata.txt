@@ -2,7 +2,7 @@
 name=Shima Survey Tools（しま測量座標）
 qgisMinimumVersion=3.28
 qgisMaximumVersion=4.99
-version=0.4.21
+version=0.4.22
 author=Masahiro Uchino
 email=masahiro14k@gmail.com
 description=Japanese surveying coordinates, SIMA and GIS tools. / 日本の測量座標・SIMA・GIS実務支援ツール。
@@ -15,7 +15,8 @@ tracker=https://github.com/masahiro14k/shima-survey/issues
 tags=japan,survey,sima,cadastre,coordinates
 experimental=False
 deprecated=False
-changelog=0.4.21: Save headerless tab-separated CAD coordinates as a dedicated TXT file. / CAD座標専用ファイルをタブ区切りTXTに変更。
+changelog=0.4.22: Restrict imagery downloads to HTTPS and two approved S3 hosts; reject redirects. / 画像取得をHTTPS・許可済みS3配信先2つに限定し、リダイレクトを拒否。
+    0.4.21: Save headerless tab-separated CAD coordinates as a dedicated TXT file. / CAD座標専用ファイルをタブ区切りTXTに変更。
     0.4.20: Copy CAD corner coordinates as headerless TSV; save separate TSV files. / CAD配置4隅座標をタブ区切りで一括コピー・TSV保存。
     0.4.19: Report four outer corners and dimensions for individual and mosaic imagery. / 区画別・結合画像の外縁4隅座標と実寸を表示・TXT保存。
     0.4.18: Show and save mosaic dimensions and placement coordinates. / 結合画像の実寸・配置座標を表示しTXTに記録。

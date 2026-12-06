@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-import shutil, uuid, math, io, zipfile, hashlib, tempfile, pathlib, urllib.request, urllib.error, gzip, re
+import shutil, uuid, math, io, zipfile, hashlib, tempfile, pathlib, http.client, ssl, urllib.parse, gzip, re
 from qgis.PyQt.QtCore import QTimer, QUrl
 from qgis.PyQt.QtWidgets import QFileDialog, QMessageBox, QDialog, QVBoxLayout, QLabel, QComboBox, QCheckBox, QDialogButtonBox, QPlainTextEdit, QPushButton
 from collections import OrderedDict
@@ -9,15 +9,36 @@ from osgeo import gdal, osr
 M=math.pi*6378137
 ROOT='https://gic-shizuoka.s3.ap-northeast-1.amazonaws.com/'
 PATHS=['2025/Vectortile/mw/LP/merge/ortho','2022/Vectortile2025/LP22/TIF','2021/Vectortile2025/LPORTHO','2020/Vectortile2025/LPORTHO','2023/Vectortile2025/s-alps/ORTHO','2025/Vectortile/mw/ALB/ortho','2022/Vectortile2025/ALB22/TIF','2021/Vectortile2025/ALBORTHO','2020/Vectortile2025/ALBORTHO']
-def fetch(url,limit):
+ALLOWED_HOSTS = frozenset(('gic-shizuoka.s3.ap-northeast-1.amazonaws.com',
+                           'virtual-shizuoka.s3.ap-northeast-1.amazonaws.com'))
+
+def fetch(url, limit):
+    # HTTPS only, exact host allowlist, no credentials, ports or redirects.
+    if not isinstance(url, str) or any(ord(c) <= 32 or ord(c) == 127 for c in url) or '\\' in url:
+        raise ValueError('不正な取得URL')
+    u = urllib.parse.urlsplit(url)
+    if u.scheme != 'https' or u.netloc.lower() not in ALLOWED_HOSTS or u.fragment:
+        raise ValueError('許可されていない取得URL')
+    if not u.path.startswith('/') or u.path.startswith('//'):
+        raise ValueError('不正な取得パス')
+    path = urllib.parse.quote(u.path, safe="/%:@!$&'()*+,;=-._~")
+    if u.query:
+        path += '?' + urllib.parse.quote(u.query, safe="%=&?/:@!$'()*+,;~-._")
+    conn = http.client.HTTPSConnection(u.netloc.lower(), timeout=15,
+                                       context=ssl.create_default_context())
     try:
-        with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'ShimaSurvey/0.4.16'}),timeout=15) as r:
-            b=r.read(limit+1)
-            if len(b)>limit: raise ValueError('取得容量上限')
-            return b
-    except urllib.error.HTTPError as e:
-        if e.code in (403,404): return None
-        raise
+        conn.request('GET', path, headers={'User-Agent': 'ShimaSurvey/0.4.22'})
+        with conn.getresponse() as response:
+            if response.status in (403, 404):
+                return None
+            if response.status != 200:
+                raise ValueError(f'画像取得 HTTP {response.status}（リダイレクト不可）')
+            data = response.read(limit + 1)
+            if len(data) > limit:
+                raise ValueError('取得容量上限')
+            return data
+    finally:
+        conn.close()
 
 def var(b,i):
     v=0

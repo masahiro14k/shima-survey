@@ -3,7 +3,7 @@
 **日本の測量実務に対応した無料・オープンソースのQGISプラグイン**  
 A free, open-source QGIS plugin for Japanese surveying workflows.
 
-**Version 0.4.21 — Non-experimental release**
+**Version 0.4.22 — Non-experimental release**
 
 ## 概要 / Overview
 
@@ -119,6 +119,12 @@ Copyright (C) 2026 Masahiro Uchino. Licensed under GNU GPL version 2 or (at your
 
 
 ## 更新履歴 / Changelog
+
+### v0.4.22 — HTTPS security / 通信安全性
+
+Imagery downloads use certificate-verified HTTPS to two explicitly allowed Shizuoka S3 hosts only. Redirects are rejected. No functional changes intended; live QGIS/network testing remains pending.
+
+画像取得を証明書検証付きHTTPSと許可済みの静岡S3配信先2つに限定し、リダイレクトを拒否します。機能変更は意図していません。QGIS実機・実通信の再検証は未実施です。
 
 ## v0.4.3 — GeoPackage import
 Choose persistent GeoPackage or temporary layer before importing CSV points, SIMA points or SIMA parcels. Save to a new .gpkg file; existing files are not overwritten. Save the QGIS project separately. Keep the GeoPackage file. Runtime testing is pending.
