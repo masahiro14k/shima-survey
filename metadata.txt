@@ -2,11 +2,11 @@
 name=Shima Survey Tools（しま測量座標）
 qgisMinimumVersion=3.28
 qgisMaximumVersion=4.99
-version=0.4.8
+version=0.4.14
 author=Masahiro Uchino
 email=masahiro14k@gmail.com
 description=Surveying coordinate and SIMA tools for Japanese surveying workflows.
-about=Supports Japanese plane rectangular coordinates (X north, Y east), CSV and SIMA point exchange, SIMA parcels, CSV direct reference and optional persistent GeoPackage import, experimental MOJ map XML import, survey calculations and background maps. Height datum conversion is not performed. MOJ XML import requires defusedxml in the QGIS Python environment. Japanese user interface. Verify results before professional use.
+about=Supports Japanese plane rectangular coordinates (X north, Y east), CSV point exchange and unified SIMA point, parcel and line import/export, CSV direct reference and optional persistent GeoPackage import, survey calculations and background maps. Height datum conversion is not performed. Online VIRTUAL SHIZUOKA ortho preview and fixed local imagery acquisition; local raster loading. Japanese user interface. Verify results before professional use.
 category=Vector
 icon=icon.png
 homepage=https://masahiro-shizuoka.jp/note/qgis-shima-survey/
@@ -15,7 +15,13 @@ tracker=https://github.com/masahiro14k/shima-survey/issues
 tags=japan,survey,sima,cadastre,coordinates
 experimental=False
 deprecated=False
-changelog=0.4.8: Shared SIMA parser; import open connections as lines. / SIMA解析共通化・開放結線対応。
+changelog=0.4.14: Fixed ortho acquisition; automatic acquisition limits. / オルソ固定取得・自動取得制限。
+    0.4.13: Remove point cloud tools; show ortho ON/OFF state. / 点群機能廃止・オルソ表示状態を明示。
+    0.4.12: Online ortho and RGB point preview (trial). / オルソ・RGB点群オンライン参考表示。
+    0.4.11: Unified SIMA import/export; removed experimental MOJ XML import. / SIMA入出力統合・法務局XML試験機能廃止。
+    0.4.10: Import SIMA points, parcels and open lines together; add planar area and labels. / 測点・画地・開放結線の一括読込、面積・ラベル追加。
+    0.4.9: Accept C03 line attributes; add local VIRTUAL SHIZUOKA ortho and point cloud import. / C03対応・オルソ画像と点群のファイル読込。
+    0.4.8: Shared SIMA parser; import open connections as lines. / SIMA解析共通化・開放結線対応。
     0.4.7: Link homepage to bilingual plugin usage documentation.
     0.4.6: Mark plugin as non-experimental.
     0.4.5: Fix Qt6 compatibility of GeoPackage writer error enum.

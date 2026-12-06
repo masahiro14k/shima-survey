@@ -24,6 +24,7 @@ else:
     FIELD_DOUBLE = QVariant.Double
 
 from .extra import Extra
+from .online import Online
 
 class Plugin(Extra):
     def __init__(self, iface): self.iface=iface; self.canvas=iface.mapCanvas(); self.tool=None
@@ -36,8 +37,11 @@ class Plugin(Extra):
             for zone in range(1,20): self.crs.addItem(f'{datum} 第{zone}系 (EPSG:{base+zone})',base+zone)
         idx=self.crs.findData(int(QSettings().value('shima_survey/epsg',6676))); self.crs.setCurrentIndex(max(0,idx))
         self.crs.currentIndexChanged.connect(lambda _:QSettings().setValue('shima_survey/epsg',self.crs.currentData()))
-        for label,fn in [('プロジェクト座標系にも適用',self.apply_crs),('背景地図を一括登録',self.register_maps),('背景地図を直接表示',self.add_background)]:
+        self.online=Online(self)
+        for label,fn in [('プロジェクト座標系にも適用',self.apply_crs),('背景地図を一括登録',self.register_maps),('背景地図を直接表示',self.add_background),('バーチャル静岡　OFF',lambda:self.online.toggle('ortho')),('現在の表示範囲を固定取得',self.online.fixed),('バーチャル静岡 オルソ画像（ファイル）',self.virtual_ortho),('バーチャル静岡 データ取得先',lambda:self.website('https://virtualshizuokaproject.my.canva.site/'))]:
             b=QPushButton(label); b.clicked.connect(lambda checked=False,f=fn:self.guard(f)); l.addWidget(b)
+            if label=="バーチャル静岡　OFF":
+                self.ortho_button=b; b.setCheckable(True); self.online.sync_button()
         self.pos=QLabel('X（北） / Y（東）'); l.addWidget(self.pos)
         self.x=QLineEdit(); self.y=QLineEdit(); self.name=QLineEdit('P1'); self.h=QLineEdit(); self.height_datum=QComboBox(); self.height_datum.addItems(['不明','標高成果2011','標高成果2024']); l.addWidget(QLabel('標高成果（入力時の指定・換算なし）')); l.addWidget(self.height_datum)
         for label,field in [('測量 X（北）',self.x),('測量 Y（東）',self.y),('標高 H（m・省略可）',self.h),('点名',self.name)]: l.addWidget(QLabel(label)); l.addWidget(field)
@@ -45,10 +49,10 @@ class Plugin(Extra):
         self.import_storage.setCurrentIndex(max(0,min(2,int(QSettings().value('shima_survey/import_storage',0)))))
         self.storage_note=QLabel(); self.storage_note.setWordWrap(True); l.addWidget(self.storage_note)
         self.sima_import_buttons=[]
-        for label,fn in [('座標へ移動',self.move),('点を作成',self.create),('地図から座標取得',self.pick),('CSV読み込み',lambda:self.load(False)),('SIMA読み込み',lambda:self.load(True)),('選択点レイヤーをCSV出力',lambda:self.save(False)),('選択点レイヤーをSIMA出力',lambda:self.save(True))]:
+        for label,fn in [('座標へ移動',self.move),('点を作成',self.create),('地図から座標取得',self.pick),('CSV読み込み',lambda:self.load(False)),('選択点レイヤーをCSV出力',lambda:self.save(False))]:
             b=QPushButton(label); b.clicked.connect(lambda checked=False,f=fn:self.guard(f)); l.addWidget(b)
             if label in ('SIMA読み込み','SIMA画地読み込み'): self.sima_import_buttons.append(b)
-        for label,fn in [("SIMA画地読み込み",self.sima_parcels),("SIMA画地出力",self.export_parcels),("法務局XML（試験）",self.xml_load),("距離・面積・方向角",self.measure_survey),("全国都市計画情報（国土数値情報）",lambda:self.website("https://nlftp.mlit.go.jp/ksj/")),("しま公図",lambda:self.website("https://masahiro-shizuoka.jp/tools/shima-kouzu/")),("しまマップ",lambda:self.website("https://masahiro-shizuoka.jp/tools/chizu/chizu.html"))]:
+        for label,fn in [("SIMA読み込み",self.sima_parcels),("SIMA保存",self.export_sima),("距離・面積・方向角",self.measure_survey),("全国都市計画情報（国土数値情報）",lambda:self.website("https://nlftp.mlit.go.jp/ksj/")),("しま公図",lambda:self.website("https://masahiro-shizuoka.jp/tools/shima-kouzu/")),("しまマップ",lambda:self.website("https://masahiro-shizuoka.jp/tools/chizu/chizu.html"))]:
             b=QPushButton(label); b.clicked.connect(lambda checked=False,f=fn:self.guard(f)); l.addWidget(b)
             if label in ('SIMA読み込み','SIMA画地読み込み'): self.sima_import_buttons.append(b)
         self.import_storage.currentIndexChanged.connect(self.update_import_storage)
@@ -105,6 +109,7 @@ class Plugin(Extra):
     def show(self):
         self.apply_coordinate_order(); self.dock.show(); self.dock.raise_()
     def unload(self):
+        self.online.close()
         self.iface.projectRead.disconnect(self.apply_coordinate_order)
         self.iface.newProjectCreated.disconnect(self.apply_coordinate_order)
         self.canvas.xyCoordinates.disconnect(self.cursor)
@@ -160,6 +165,16 @@ class Plugin(Extra):
         if not layer.isValid(): raise RuntimeError('背景地図レイヤーを作成できません')
         project=QgsProject.instance(); project.addMapLayer(layer,False)
         root=project.layerTreeRoot(); root.addLayer(layer)
+    def virtual_ortho(self):
+        from qgis.core import QgsRasterLayer
+        paths,_=QFileDialog.getOpenFileNames(self.dock,'静岡県 VIRTUAL SHIZUOKA オルソ画像','','GeoTIFF (*.tif *.tiff);;画像 (*.jpg *.jpeg *.png)')
+        for path in paths:
+            layer=QgsRasterLayer(path,'VIRTUAL SHIZUOKA オルソ '+Path(path).stem)
+            if not layer.isValid() or not layer.crs().isValid(): raise ValueError('画像または座標系が不正です: '+path)
+            self.virtual_credit(layer)
+            project=QgsProject.instance(); project.addMapLayer(layer,False); project.layerTreeRoot().addLayer(layer)
+    def virtual_credit(self,layer):
+        meta=layer.metadata(); meta.setAbstract('出典：静岡県 VIRTUAL SHIZUOKA（CC BY 4.0 / ODbL。元データの利用条件を確認）'); layer.setMetadata(meta)
     def transform(self,p,a,b): return QgsCoordinateTransform(a,b,QgsProject.instance()).transform(p)
     def mapcrs(self): return self.canvas.mapSettings().destinationCrs()
     def cursor(self,p):
@@ -187,14 +202,16 @@ class Plugin(Extra):
         h=float(value)
         if not math.isfinite(h): raise ValueError('不正な標高')
         return h
-    def layer(self,rows,title,imported=False):
+    def layer(self,rows,title,imported=False,prepare=False):
         c=self.survey(); v=QgsVectorLayer('PointZ?crs='+c.authid(),title,'memory'); pr=v.dataProvider(); pr.addAttributes([QgsField('name',FIELD_STRING),QgsField('survey_X',FIELD_DOUBLE),QgsField('survey_Y',FIELD_DOUBLE),QgsField('H',FIELD_DOUBLE),QgsField('height_datum',FIELD_STRING)]); v.updateFields(); fs=[]
         for name,x,y,h in rows:
             if not all(map(math.isfinite,(x,y))): raise ValueError('不正な座標値')
             f=QgsFeature(v.fields()); f.setGeometry(QgsGeometry(QgsPoint(y,x,h if h is not None else float('nan')))); f.setAttributes([name,x,y,h,self.height_datum.currentText()]); fs.append(f)
         if not fs: raise ValueError('点データがありません')
         if not pr.addFeatures(fs)[0]: raise ValueError('点作成失敗')
-        v.updateExtents(); self.add_import_layer(v) if imported else QgsProject.instance().addMapLayer(v)
+        v.updateExtents()
+        if prepare:return v
+        self.add_import_layer(v) if imported else QgsProject.instance().addMapLayer(v)
     def create(self): self.layer([(self.name.text(),*self.coords(),self.parse_h(self.h.text()))],'測量点')
     def load(self,sima):
         path,_=QFileDialog.getOpenFileName(self.dock,'読み込み','','SIMA (*.sim *.sima);;CSV (*.csv);;All (*)')
@@ -228,7 +245,7 @@ class Plugin(Extra):
             raise ValueError('既存のGeoPackageは上書きしません。別のファイル名を指定してください。')
         options=QgsVectorFileWriter.SaveVectorOptions()
         options.driverName='GPKG'
-        options.layerName='survey_parcels' if layer.geometryType()==Qgis.GeometryType.Polygon else 'survey_points'
+        options.layerName={Qgis.GeometryType.Polygon:'survey_parcels',Qgis.GeometryType.Line:'survey_lines'}.get(layer.geometryType(),'survey_points')
         options.fileEncoding='UTF-8'
         result=QgsVectorFileWriter.writeAsVectorFormatV3(layer,path,project.transformContext(),options)
         if result[0]!=QgsVectorFileWriter.WriterError.NoError:
@@ -236,6 +253,8 @@ class Plugin(Extra):
         saved=QgsVectorLayer(path+'|layername='+options.layerName,layer.name(),'ogr')
         if not saved.isValid() or saved.featureCount()!=layer.featureCount():
             raise RuntimeError('保存したGeoPackageの読み込み・件数確認に失敗しました。')
+        if layer.labelsEnabled():
+            saved.setLabeling(layer.labeling().clone()); saved.setLabelsEnabled(True)
         project.addMapLayer(saved)
         self.iface.messageBar().pushInfo('しま測量座標','GeoPackage保存完了。プロジェクトも保存してください。')
     def save(self,sima):

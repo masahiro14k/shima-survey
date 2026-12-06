@@ -35,10 +35,46 @@ def geometry(rs,m):
             if not cur['open'] and ps and ps[0] is ps[-1]: ps.pop()
             if len(ps)<(2 if cur['open'] else 3) or (not cur['open'] and len({a[1] for a in ps})!=len(ps)): raise ValueError('構成点不正')
             gs.append(cur); cur=None
-        elif t=='C03': raise ValueError('C03線属性は未対応です。図形の誤解釈を防ぐため停止しました')
+        elif t=='C03':
+            if cur is None or not cur['points']: raise ValueError('C03位置不正')
+            cur.setdefault('lineAttributes', []).append({'pointIndex':len(cur['points'])-1,'fields':a[:]})
         elif t and t not in ('G00','G99','Z00','Z01','A00','A01','A99','C03'): raise ValueError('未対応レコード '+t)
     if cur is not None: raise ValueError('D99欠落')
     return gs
 
 def xyz(a):
     return float(a[3]),float(a[4]),float(a[5]) if len(a)>5 and a[5] else None
+
+
+def export_data(points_in, shapes):
+    """Preserve named points and ordered straight geometries; reject ambiguous matches."""
+    rows=[]; by_coord={}; names=set()
+    def field(v):
+        v=str(v)
+        if not v.strip() or any(c in v for c in ',，\r\n') or v!=v.strip(): raise ValueError('不正な点名・画地名: '+v)
+        return v
+    def add(name,q):
+        if not all(math.isfinite(v) for v in q[:2]) or (q[2] is not None and not math.isfinite(q[2])): raise ValueError('不正な座標')
+        name=field(name); i=str(len(rows)+1); rows.append((i,name,q)); names.add(name); by_coord.setdefault(q,[]).append(i); return i
+    for name,q in points_in: add(name,q)
+    gs=[]
+    for name,opened,vertices in shapes:
+        ids=[]
+        for q in vertices:
+            matches=by_coord.get(q,[])
+            if len(matches)>1: raise ValueError('同一座標に複数の測点があり結線参照を確定できません')
+            if matches: ids.append(matches[0])
+            else:
+                n=len(rows)+1
+                while 'P'+str(n) in names: n+=1
+                ids.append(add('P'+str(n),q))
+        gs.append((field(name),opened,ids))
+    if not rows: raise ValueError('保存する座標がありません')
+    out=[['G00','01',''],['A00','']]
+    for i,n,q in rows: out.append(['A01',i,n,*[repr(v) if v is not None else '' for v in q],''])
+    out.append(['A99',''])
+    for i,(n,opened,ids) in enumerate(gs,1):
+        out.append(['D00',str(i),n,'2' if opened else '1',''])
+        out.extend(['B01',j,rows[int(j)-1][1],''] for j in ids); out.append(['D99',''])
+    out.append(['G99','']); text='\r\n'.join(','.join(r) for r in out)+'\r\n'
+    rs=records(text); geometry(rs,points(rs)); return text
