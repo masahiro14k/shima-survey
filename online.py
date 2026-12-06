@@ -321,8 +321,8 @@ class Online:
             if result is None:return
             seen,errors=result
             if not seen or len(seen)>24:self.message('対象 '+str(len(seen))+' 区画。固定取得は1〜24区画です。');return
-            yes=QMessageBox.StandardButton.Yes if hasattr(QMessageBox,'StandardButton') else QMessageBox.Yes
-            no=QMessageBox.StandardButton.No if hasattr(QMessageBox,'StandardButton') else QMessageBox.No
+            yes=QMessageBox.StandardButton.Yes
+            no=QMessageBox.StandardButton.No
             if QMessageBox.question(self.p.iface.mainWindow(),('オルソ画像・ワールドファイル保存' if export else 'オルソ固定取得'),f'{len(seen)}区画を保存しますか？'+('（索引の一部取得失敗）' if errors else ''),yes|no,no)!=yes:return
             folder=QFileDialog.getExistingDirectory(self.p.iface.mainWindow(),'オルソ画像保存先')
             if not folder:return
