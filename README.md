@@ -3,7 +3,7 @@
 **日本の測量実務に対応した無料・オープンソースのQGISプラグイン**  
 A free, open-source QGIS plugin for Japanese surveying workflows.
 
-**Version 0.4.23 — Non-experimental release**
+**Version 0.4.24 — Non-experimental release**
 
 ## 概要 / Overview
 
@@ -198,6 +198,10 @@ Replaced the separate .tsv export with `_CAD座標.txt`; the detailed report rem
 Each image has a headerless UTF-8 `_CAD座標.txt` file (tab-separated) containing point name, northing X and easting Y (metres). Select an image in the completion dialog and copy its four rows; legends and dimensions remain outside the copied data.
 区画別・結合画像ごとに点名・X（北）・Y（東）のタブ区切りの `_CAD座標.txt` を保存します。完了画面で画像を選択し4点を一括コピーできます。凡例・寸法はコピー対象外です。
 
+
+## v0.4.24 — Code quality / コード品質
+
+- Resolve Flake8 E741 and F811 findings without functional changes. / 変数名と重複インポートを修正（機能変更なし）。
 
 ## v0.4.23 — Qt compatibility / Qt互換性
 

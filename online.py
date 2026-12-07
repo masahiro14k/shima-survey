@@ -380,6 +380,6 @@ class Online:
         if run()!=getattr(getattr(QDialog,'DialogCode',QDialog),'Accepted'):return
         self.fixed(export=True,mode=choice.currentIndex(),add_layers=layers.isChecked())
     def add(self,name,path,ids,fixed):
-        p=QgsProject.instance();l=QgsRasterLayer(path,('固定' if fixed else '自動')+' VIRTUAL SHIZUOKA '+name)
-        if not l.isValid():return
-        m=l.metadata();m.setAbstract('静岡県 VIRTUAL SHIZUOKA（CC BY 4.0）／参考表示');l.setMetadata(m);p.addMapLayer(l,False);p.layerTreeRoot().addLayer(l);ids.append(l.id())
+        p=QgsProject.instance();raster_layer=QgsRasterLayer(path,('固定' if fixed else '自動')+' VIRTUAL SHIZUOKA '+name)
+        if not raster_layer.isValid():return
+        m=raster_layer.metadata();m.setAbstract('静岡県 VIRTUAL SHIZUOKA（CC BY 4.0）／参考表示');raster_layer.setMetadata(m);p.addMapLayer(raster_layer,False);p.layerTreeRoot().addLayer(raster_layer);ids.append(raster_layer.id())

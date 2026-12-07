@@ -31,33 +31,33 @@ class Plugin(Extra):
     def initGui(self):
         self.action=QAction(QIcon(str(Path(__file__).with_name('icon.png'))),'しま測量座標',self.iface.mainWindow()); self.action.triggered.connect(self.show); self.iface.addPluginToMenu('しま測量座標',self.action)
         self.iface.addToolBarIcon(self.action)
-        self.dock=QDockWidget('しま測量座標',self.iface.mainWindow()); self.dock.setObjectName('ShimaSurveyDock'); w=QWidget(); l=QVBoxLayout(w); scroll=QScrollArea(); scroll.setWidgetResizable(True); scroll.setWidget(w); self.dock.setWidget(scroll)
-        self.crs=QComboBox(); l.addWidget(QLabel('測量座標系（入力・出力）')); l.addWidget(self.crs)
+        self.dock=QDockWidget('しま測量座標',self.iface.mainWindow()); self.dock.setObjectName('ShimaSurveyDock'); w=QWidget(); layout=QVBoxLayout(w); scroll=QScrollArea(); scroll.setWidgetResizable(True); scroll.setWidget(w); self.dock.setWidget(scroll)
+        self.crs=QComboBox(); layout.addWidget(QLabel('測量座標系（入力・出力）')); layout.addWidget(self.crs)
         for datum,base in [('JGD2011',6668),('JGD2000',2442),('旧日本測地系',30160)]:
             for zone in range(1,20): self.crs.addItem(f'{datum} 第{zone}系 (EPSG:{base+zone})',base+zone)
         idx=self.crs.findData(int(QSettings().value('shima_survey/epsg',6676))); self.crs.setCurrentIndex(max(0,idx))
         self.crs.currentIndexChanged.connect(lambda _:QSettings().setValue('shima_survey/epsg',self.crs.currentData()))
         self.online=Online(self)
         for label,fn in [('プロジェクト座標系にも適用',self.apply_crs),('背景地図を一括登録',self.register_maps),('背景地図を直接表示',self.add_background),('バーチャル静岡　OFF',lambda:self.online.toggle('ortho')),('現在の表示範囲を固定取得',lambda:self.online.fixed()),('オルソ画像・ワールドファイル保存',self.online.export_ortho),('バーチャル静岡 オルソ画像（ファイル）',self.virtual_ortho),('バーチャル静岡 データ取得先',lambda:self.website('https://virtualshizuokaproject.my.canva.site/'))]:
-            b=QPushButton(label); b.clicked.connect(lambda checked=False,f=fn:self.guard(f)); l.addWidget(b)
+            b=QPushButton(label); b.clicked.connect(lambda checked=False,f=fn:self.guard(f)); layout.addWidget(b)
             if label=="バーチャル静岡　OFF":
                 self.ortho_button=b; b.setCheckable(True); self.online.sync_button()
-        self.pos=QLabel('X（北） / Y（東）'); l.addWidget(self.pos)
-        self.x=QLineEdit(); self.y=QLineEdit(); self.name=QLineEdit('P1'); self.h=QLineEdit(); self.height_datum=QComboBox(); self.height_datum.addItems(['不明','標高成果2011','標高成果2024']); l.addWidget(QLabel('標高成果（入力時の指定・換算なし）')); l.addWidget(self.height_datum)
-        for label,field in [('測量 X（北）',self.x),('測量 Y（東）',self.y),('標高 H（m・省略可）',self.h),('点名',self.name)]: l.addWidget(QLabel(label)); l.addWidget(field)
-        self.import_storage=QComboBox(); self.import_storage.addItems(['GeoPackage（永続保存）','一時レイヤ（保存なし）','CSV直接参照（QGIS標準方式）']); l.addWidget(QLabel('CSV・SIMA読み込み方式')); l.addWidget(self.import_storage)
+        self.pos=QLabel('X（北） / Y（東）'); layout.addWidget(self.pos)
+        self.x=QLineEdit(); self.y=QLineEdit(); self.name=QLineEdit('P1'); self.h=QLineEdit(); self.height_datum=QComboBox(); self.height_datum.addItems(['不明','標高成果2011','標高成果2024']); layout.addWidget(QLabel('標高成果（入力時の指定・換算なし）')); layout.addWidget(self.height_datum)
+        for label,field in [('測量 X（北）',self.x),('測量 Y（東）',self.y),('標高 H（m・省略可）',self.h),('点名',self.name)]: layout.addWidget(QLabel(label)); layout.addWidget(field)
+        self.import_storage=QComboBox(); self.import_storage.addItems(['GeoPackage（永続保存）','一時レイヤ（保存なし）','CSV直接参照（QGIS標準方式）']); layout.addWidget(QLabel('CSV・SIMA読み込み方式')); layout.addWidget(self.import_storage)
         self.import_storage.setCurrentIndex(max(0,min(2,int(QSettings().value('shima_survey/import_storage',0)))))
-        self.storage_note=QLabel(); self.storage_note.setWordWrap(True); l.addWidget(self.storage_note)
+        self.storage_note=QLabel(); self.storage_note.setWordWrap(True); layout.addWidget(self.storage_note)
         self.sima_import_buttons=[]
         for label,fn in [('座標へ移動',self.move),('点を作成',self.create),('地図から座標取得',self.pick),('CSV読み込み',lambda:self.load(False)),('選択点レイヤーをCSV出力',lambda:self.save(False))]:
-            b=QPushButton(label); b.clicked.connect(lambda checked=False,f=fn:self.guard(f)); l.addWidget(b)
+            b=QPushButton(label); b.clicked.connect(lambda checked=False,f=fn:self.guard(f)); layout.addWidget(b)
             if label in ('SIMA読み込み','SIMA画地読み込み'): self.sima_import_buttons.append(b)
         for label,fn in [("SIMA読み込み",self.sima_parcels),("SIMA保存",self.export_sima),("距離・面積・方向角",self.measure_survey),("全国都市計画情報（国土数値情報）",lambda:self.website("https://nlftp.mlit.go.jp/ksj/")),("しま公図",lambda:self.website("https://masahiro-shizuoka.jp/tools/shima-kouzu/")),("しまマップ",lambda:self.website("https://masahiro-shizuoka.jp/tools/chizu/chizu.html"))]:
-            b=QPushButton(label); b.clicked.connect(lambda checked=False,f=fn:self.guard(f)); l.addWidget(b)
+            b=QPushButton(label); b.clicked.connect(lambda checked=False,f=fn:self.guard(f)); layout.addWidget(b)
             if label in ('SIMA読み込み','SIMA画地読み込み'): self.sima_import_buttons.append(b)
         self.import_storage.currentIndexChanged.connect(self.update_import_storage)
         self.update_import_storage(self.import_storage.currentIndex())
-        l.addStretch(); self.iface.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea,self.dock); self.canvas.xyCoordinates.connect(self.cursor); self.dock.hide()
+        layout.addStretch(); self.iface.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea,self.dock); self.canvas.xyCoordinates.connect(self.cursor); self.dock.hide()
         self.iface.projectRead.connect(self.apply_coordinate_order)
         self.iface.newProjectCreated.connect(self.apply_coordinate_order)
         self.apply_coordinate_order()
@@ -132,7 +132,6 @@ class Plugin(Extra):
         maps.extend(self.extra_maps())
         return maps
     def register_maps(self):
-        from qgis.core import QgsSettings
         settings=QgsSettings(); added=0; existing=0; errors=[]
         for name,url,zmax in self.map_catalog():
             try:
