@@ -3,7 +3,7 @@
 **日本の測量実務に対応した無料・オープンソースのQGISプラグイン**  
 A free, open-source QGIS plugin for Japanese surveying workflows.
 
-**Version 0.4.24 — Non-experimental release**
+**Version 0.4.25 — Non-experimental release**
 
 ## 概要 / Overview
 
@@ -103,7 +103,7 @@ Dimensions are projected grid distances. Decimal precision does not guarantee po
 
 Install the plugin ZIP using QGIS Plugin Manager (Install from ZIP). QGIS 3.28 is the declared minimum inherited from the original package; compatibility has not been independently verified. QGIS 4.x installation is enabled; Qt5/Qt6 field type compatibility is included. Actual operation on QGIS 3.x and 4.x has not been independently verified.
 
-The plugin automatically changes project coordinate display order and registers background map connections on activation. Check project settings and coordinate systems before use. Verify all results against authoritative survey data. Map providers' attribution and usage conditions apply.
+The plugin automatically changes project coordinate display order. Use 背景地図を一括登録 to register XYZ connections manually. Check project settings and coordinate systems before use. Verify all results against authoritative survey data. Map providers' attribution and usage conditions apply.
 
 標高成果の換算は行いません。背景地図・オルソ画像は筆界を証明するものではありません。座標系・計算結果を確認し、正式な測量成果と照合してください。
 
@@ -207,3 +207,14 @@ Each image has a headerless UTF-8 `_CAD座標.txt` file (tab-separated) containi
 
 - Use scoped QMessageBox.StandardButton.Yes and No enums for Qt5/Qt6 compatibility. / 確認ダイアログのYes・Noをスコープ付き列挙型に統一。
 - Retain v0.4.22 HTTPS security restrictions. / 0.4.22のHTTPS通信制限を維持。
+
+## v0.4.25 — XYZ registration and temporary orthophotos / 背景地図と一時画像
+
+背景地図のXYZ接続は「背景地図を一括登録」を押した場合だけ登録します。
+オルソ取得時に作成する一時TIFFはセッションごとに6 GiBを上限とし、古いものから整理します。
+終了時に削除し、異常終了などで残った本版のキャッシュは次回のオルソ取得時に再度整理します。
+保存先に指定した画像と旧版の一時フォルダは対象外です。
+
+Temporary TIFFs are created on demand and limited to 6 GiB per session.
+Cleanup runs on unload and retries abandoned caches on the next imagery request.
+User exports and unmarked legacy directories are excluded.

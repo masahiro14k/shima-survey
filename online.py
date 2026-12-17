@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-import shutil, uuid, math, io, zipfile, hashlib, tempfile, pathlib, http.client, ssl, urllib.parse, gzip, re
+import shutil, uuid, math, io, zipfile, hashlib, pathlib, http.client, ssl, urllib.parse, gzip, re
 from qgis.PyQt.QtCore import QTimer, QUrl
 from qgis.PyQt.QtWidgets import QFileDialog, QMessageBox, QDialog, QVBoxLayout, QLabel, QComboBox, QCheckBox, QDialogButtonBox, QPlainTextEdit, QPushButton
 from collections import OrderedDict
 import threading
+from contextlib import contextmanager
+from .cache import OrthoCache
 from qgis.core import (QgsProject,QgsCoordinateReferenceSystem,QgsCoordinateTransform,QgsRectangle,QgsRasterLayer,QgsTask,QgsApplication)
 from osgeo import gdal, osr
 M=math.pi*6378137
@@ -94,19 +96,21 @@ def discover(task,b,plane,cache):
     return seen,errors
 
 def obtain(task,seen,cache,destination=None):
+    protected=set()
     rows=[]; errors=[]
     for name,(url,e,n) in seen.items():
         if task.isCanceled():return None
         try:
-            target=cache/(hashlib.sha256(url.encode()).hexdigest()+'.tif')
+            target=cache.open()/(hashlib.sha256(url.encode()).hexdigest()+'.tif')
             if not target.exists():
                 raw=fetch(url,80*1024**2)
                 if not raw:raise ValueError('画像なし')
-                tmp=cache/(uuid.uuid4().hex+'.tif')
+                tmp=cache.open()/(uuid.uuid4().hex+'.tif')
                 try:
                     with zipfile.ZipFile(io.BytesIO(raw)) as zz:
                         info=next(i for i in zz.infolist() if i.filename.lower().endswith(('.tif','.tiff')))
                         if info.file_size>160*1024**2:raise ValueError('TIFF too large')
+                        cache.reserve(info.file_size, protected)
                         tmp.write_bytes(zz.read(info)); tfw=next((i for i in zz.infolist() if i.filename.lower().endswith('.tfw')),None)
                         ds=gdal.Open(str(tmp),gdal.GA_Update)
                         if ds is None:raise ValueError('TIFF invalid')
@@ -116,8 +120,11 @@ def obtain(task,seen,cache,destination=None):
                             elif ds.GetGeoTransform(can_return_null=True) is None:ds.SetGeoTransform((e,400/ds.RasterXSize,0,n,0,-300/ds.RasterYSize))
                             if not ds.GetProjection():sr=osr.SpatialReference();sr.ImportFromEPSG(6676);ds.SetProjection(sr.ExportToWkt())
                         finally: ds=None
+                    cache.reserve(0, protected | {tmp})
                     tmp.replace(target)
                 finally: tmp.unlink(missing_ok=True)
+            if destination is None:
+                protected.add(target)
             if destination:
                 saved=destination/(name+'_'+target.stem[:12]+'.tif')
                 if not saved.exists():
@@ -246,7 +253,7 @@ def export_images(task,seen,destination,merge,merged_only=False):
 
 class Online:
     def __init__(self,p):
-        self.p=p;self.active=set();self.layers={};self.task=None;self.fixed_task=None;self.serial=0;self.generation=0;self.closed=False;self.cache=pathlib.Path(tempfile.mkdtemp(prefix='shima_online_'));self.index_cache=OrderedDict();self.lock=threading.Lock();self.timer=QTimer();self.timer.setSingleShot(True);self.timer.timeout.connect(self.start);p.canvas.extentsChanged.connect(self.queue);p.iface.projectRead.connect(self.reset);p.iface.newProjectCreated.connect(self.reset)
+        self.p=p;self.active=set();self.layers={};self.task=None;self.fixed_task=None;self.serial=0;self.generation=0;self.closed=False;self.cache=OrthoCache();self.index_cache=OrderedDict();self.lock=threading.Lock();self.timer=QTimer();self.timer.setSingleShot(True);self.timer.timeout.connect(self.start);p.canvas.extentsChanged.connect(self.queue);p.iface.projectRead.connect(self.reset);p.iface.newProjectCreated.connect(self.reset)
     def cancel_auto(self):
         task, self.task = self.task, None
         self.cancel_task(task)
@@ -262,6 +269,24 @@ class Online:
         self.cancel_task(task)
     def close(self):
         self.closed=True;self.reset();self.p.canvas.extentsChanged.disconnect(self.queue);self.p.iface.projectRead.disconnect(self.reset);self.p.iface.newProjectCreated.disconnect(self.reset)
+
+        self.cleanup_if_idle()
+
+    def cleanup_if_idle(self):
+        if self.closed and self.lock.acquire(False):
+            try:
+                self.cache.close()
+            finally:
+                self.lock.release()
+
+    @contextmanager
+    def worker(self):
+        try:
+            with self.lock:
+                yield
+        finally:
+            self.cleanup_if_idle()
+
     def toggle(self,k):
         if k in self.active:self.active.remove(k);self.remove(k)
         else:self.active.add(k)
@@ -272,6 +297,7 @@ class Online:
         on='ortho' in self.active;b.setChecked(on);b.setText('オルソ自動表示：'+('ON' if on else 'OFF'));b.setStyleSheet('QPushButton {background:#187743;color:white;font-weight:bold;}' if on else 'QPushButton {background:#eeeeee;color:#333333;}')
     def remove(self,k):
         for i in self.layers.pop(k,[]):QgsProject.instance().removeMapLayer(i)
+        if k=="ortho":self.cache.visible=frozenset()
     def queue(self):
         self.serial+=1
         self.cancel_auto()
@@ -290,13 +316,16 @@ class Online:
         if scale>2500 or (plane[2]-plane[0])*(plane[3]-plane[1])>16*120000:
             self.remove('ortho');return
         def work(task):
-            with self.lock:
-                if task.isCanceled():return None
+            with self.worker():
+                if self.closed or task.isCanceled():return None
                 found=discover(task,b,plane,self.index_cache)
                 if found is None:return None
                 seen,errors=found
                 if len(seen)>16:return [],errors,'16区画を超えるため取得停止。拡大してください。'
+                self.cache.pending=frozenset()
                 result=obtain(task,seen,self.cache)
+                if result is not None:
+                    self.cache.pending=frozenset(pathlib.Path(path) for _,path in result[0])
                 if result is None:return None
                 rows,errs=result;return rows,errors+errs,'自動表示'
         def done(exc,result=None):
@@ -305,6 +334,7 @@ class Online:
             if exc:self.message(str(exc));return
             if result is None:return
             rows,errors,msg=result;self.remove('ortho');ids=[]
+            self.cache.visible=frozenset(pathlib.Path(path) for _,path in rows)
             for name,path in rows:self.add(name,path,ids,False)
             self.layers['ortho']=ids;self.message(msg+'：'+str(len(ids))+'区画'+('／取得失敗あり' if errors else ''))
         self.task=QgsTask.fromFunction('オルソ自動表示',work,on_finished=done);QgsApplication.taskManager().addTask(self.task)
@@ -313,7 +343,7 @@ class Online:
         b,plane,scale=self.extent();generation=self.generation
         if (plane[2]-plane[0])*(plane[3]-plane[1])>24*120000 or len(tiles(b,14))>16:self.message('表示範囲が広すぎます。拡大してください。');return
         def work(task):
-            with self.lock:return None if task.isCanceled() else discover(task,b,plane,self.index_cache)
+            with self.worker():return None if task.isCanceled() else discover(task,b,plane,self.index_cache)
         def done(exc,result=None):
             if self.closed or generation!=self.generation:return
             self.fixed_task=None
@@ -327,7 +357,8 @@ class Online:
             folder=QFileDialog.getExistingDirectory(self.p.iface.mainWindow(),'オルソ画像保存先')
             if not folder:return
             def download(task):
-                with self.lock:
+                with self.worker():
+                    if self.closed or task.isCanceled():return None
                     if export:return export_images(task,seen,pathlib.Path(folder),mode!=0,mode==1)
                     return obtain(task,seen,self.cache,pathlib.Path(folder))
             def finish(exc,result=None):

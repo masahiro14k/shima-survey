@@ -61,7 +61,6 @@ class Plugin(Extra):
         self.iface.projectRead.connect(self.apply_coordinate_order)
         self.iface.newProjectCreated.connect(self.apply_coordinate_order)
         self.apply_coordinate_order()
-        self.guard(self.register_maps)
     def update_import_storage(self,index):
         QSettings().setValue('shima_survey/import_storage',index)
         for button in self.sima_import_buttons: button.setEnabled(index!=2)
